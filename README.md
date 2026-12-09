@@ -1,0 +1,66 @@
+# MotiTouch
+
+专为 **macOS 15+ (Apple Silicon `arm64` & Intel `x86_64` Universal)** 设计的原生极简触控板手势增强工具。菜单栏常驻（`LSUIElement`，无 Dock 图标），专注解决 5 个核心刚需手势：
+
+- **三指合并（平行向内收拢）**：默认触发 `⌘W`（关闭当前标签页/窗口）
+- **三指轻触（Tap）**：默认触发鼠标中键（后台标签页打开/关闭标签页）
+- **三指物理点按（Click）**：默认触发鼠标中键（吞噬原左键点击）
+- **四指轻触（Tap）**：按需配置快捷键或中键
+- **四指物理点按（Click）**：按需配置快捷键或中键
+
+---
+
+## Homebrew 安装
+
+```bash
+brew tap vincentchyu/tap
+brew install --cask vincentchyu/tap/motitouch
+```
+
+### 首次启动放行与权限说明
+
+1. 若首次打开被 macOS Gatekeeper 拦截（Ad-hoc 自签名），请在终端执行放行：
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/MotiTouch.app
+   ```
+2. 首次运行后，按应用内引导在 **系统设置 → 隐私与安全性** 中勾选 **辅助功能**（并在开启系统三指拖拽时勾选 **输入监控**）。
+
+---
+
+## 快速开始（源码构建）
+
+```bash
+# 查看所有构建指令
+make help
+
+# 生成工程并运行纯逻辑单元测试
+make test
+
+# 编译并启动（若钥匙串存在本地签名证书会自动重签）
+make run
+
+# 编译 Release 并安装至 /Applications/MotiTouch.app
+make install
+
+# 本地打包多架构 Universal DMG/ZIP 至 dist/
+make release-local VERSION=v0.1.0
+```
+
+---
+
+## 必改的 macOS 系统防冲突设置
+
+无论是否使用第三方工具，建议在 **系统设置 → 触控板** 中调整以下两项系统手势避免抢占：
+
+1. **光标与点按 → 查询与数据检测器**：将默认的「三指轻点」更改为 **「用力点按」** 或 **「关闭」**，避免三指轻触弹窗词典。
+2. **更多手势 → 启动台**：如常用三指收拢接近拇指范围，建议关闭「拇指与三指捏合」。
+
+---
+
+## 权限与开发期固定签名建议
+
+由于物理点按拦截（`CGEventTap`）依赖 **系统设置 → 隐私与安全性 → 辅助功能** 权限，每次重新编译若签名哈希改变会导致授权失效。建议在「钥匙串访问」中创建名为 **`MotiTouch Dev`** 的本地自签名代码证书：
+
+1. 打开「钥匙串访问」→ 菜单栏「钥匙串访问」→「证书助理」→「创建证书…」。
+2. 名称填写 `MotiTouch Dev`，身份类型选「自签名根证书」，证书类型选「代码签名」。
+3. 之后执行 `make sign` / `make run` / `make install` 均会自动使用该证书重签，无需反复重新勾选辅助功能权限。

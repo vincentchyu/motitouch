@@ -1,0 +1,89 @@
+name: MotiTouch
+options:
+  bundleIdPrefix: com.vincentchyu
+  deploymentTarget:
+    macOS: "15.0"
+  minimumXcodeGenVersion: 2.40.0
+
+configs:
+  Debug: debug
+  Release: release
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_IDENTITY: "-"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: 1
+  configs:
+    Debug:
+      ARCHS: arm64
+      ONLY_ACTIVE_ARCH: YES
+    Release:
+      ARCHS: "arm64 x86_64"
+      ONLY_ACTIVE_ARCH: NO
+
+schemes:
+  MotiTouch:
+    build:
+      targets:
+        MotiTouch: all
+        MotiTouchCoreTests: [test]
+    test:
+      targets:
+        - MotiTouchCoreTests
+
+targets:
+  MotiTouch:
+    type: application
+    platform: macOS
+    deploymentTarget: "15.0"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vincentchyu.motitouch
+        PRODUCT_NAME: MotiTouch
+        INFOPLIST_FILE: Sources/MotiTouchApp/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/MotiTouchBridge/MotiTouch-Bridging-Header.h
+        MACOSX_DEPLOYMENT_TARGET: "15.0"
+        ENABLE_HARDENED_RUNTIME: NO
+        CODE_SIGN_STYLE: Manual
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
+    sources:
+      - path: Sources/MotiTouchCore
+      - path: Sources/MotiTouchBridge
+      - path: Sources/MotiTouchSystem
+      - path: Sources/MotiTouchApp
+        excludes:
+          - Info.plist
+    dependencies:
+      - sdk: Cocoa.framework
+      - sdk: CoreGraphics.framework
+      - sdk: ApplicationServices.framework
+      - sdk: ServiceManagement.framework
+      - sdk: IOKit.framework
+    info:
+      path: Sources/MotiTouchApp/Info.plist
+      properties:
+        CFBundleDisplayName: "MotiTouch"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSUIElement: true
+        LSMinimumSystemVersion: "15.0"
+        NSHighResolutionCapable: true
+
+  MotiTouchCoreTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "15.0"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vincentchyu.motitouch.core-tests
+        MACOSX_DEPLOYMENT_TARGET: "15.0"
+        GENERATE_INFOPLIST_FILE: YES
+    sources:
+      - path: Sources/MotiTouchCore
+      - path: Tests/MotiTouchCoreTests
