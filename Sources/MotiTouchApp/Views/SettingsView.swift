@@ -445,7 +445,7 @@ private struct SystemSetupTabView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("受 macOS 系统安全机制限制，任何应用均无法在安装时静默获得全局事件拦截权限。")
                             .font(.callout)
-                        Text("只需按以下步骤勾选一次；配合固定证书签名，后续更新或重编译将永久保留授权：")
+                        Text("只需按以下步骤勾选一次即可启用；如后续版本升级后权限失效，取消勾选并重新开启即可：")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Text("1. 点击右侧「一键引导授权」打开系统设置 → 隐私与安全性 → 辅助功能；\n2. 打开 MotiTouch 开关，本窗口会自动感知并立即激活，无需重启。")
@@ -486,15 +486,15 @@ private struct SystemSetupTabView: View {
                 }
             }
 
-            Section("运行与签名持久性") {
+            Section("运行状态") {
                 LabeledContent("代码签名身份") {
                     switch appState.codeSigningStatus {
                     case .signed(let identity):
                         Text("固定证书（\(identity)）· 升级永久保留授权")
                             .foregroundStyle(.green)
                     case .adHoc:
-                        Text("Ad-Hoc 临时签名 · 建议改用 make sign / make install 持久化授权")
-                            .foregroundStyle(.orange)
+                        Text("开源自签名（Ad-Hoc）· 升级版本后如权限失效请重新勾选")
+                            .foregroundStyle(.secondary)
                     case .unknown:
                         Text("未知")
                             .foregroundStyle(.secondary)
