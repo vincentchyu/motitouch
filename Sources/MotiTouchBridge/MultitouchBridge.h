@@ -13,7 +13,7 @@ typedef struct {
 } MTBridgeTouch;
 
 /// 多指触控帧回调块（运行在底层 Multitouch 回调线程，严禁同步阻塞）
-typedef void (^MTFrameHandler)(double timestamp, const MTBridgeTouch * _Nullable touches, int32_t count);
+typedef void (^MTFrameHandler)(uint64_t deviceID, double timestamp, const MTBridgeTouch * _Nullable touches, int32_t count);
 
 /// MultitouchSupport.framework 动态加载与设备生命周期桥接器
 @interface MultitouchBridge : NSObject

@@ -7,7 +7,8 @@
         1. 新建 `.agents/skills/motitouch-swift-testing/SKILL.md` 并在 `Makefile` 新增 `make coverage`（`xcrun xccov` 报告）；
         2. 将 22ms 震动裁决、0ms 并发 `leftMouseUp` 竞态、4 指即时拦截、静态重压兜底与 120ms 防抖下沉为纯 Swift 零依赖模块 `PhysicalClickArbiter`，供 `EventTapInterceptor` 与单测共同复用；
         3. 新增 `GestureModelsTests`、`PhysicalClickArbiterTests` 并扩充 `GestureStateMachineTests`（共 29 个用例全通过），核心模块覆盖率由 88.18% 提升至 **99.07%**；
-        4. 生成全套 `Assets.xcassets/AppIcon.appiconset`，`project.yml` Release 放开 `arm64 x86_64` Universal，接入 `.release.env` 与 `scripts/release.sh` 并发布 `v0.1.0` 至 GitHub Release 与 `vincentchyu/homebrew-tap` Cask。
+        4. 生成全套 `Assets.xcassets/AppIcon.appiconset`，`project.yml` Release 放开 `arm64 x86_64` Universal，接入 `.release.env` 与 `scripts/release.sh` 并发布 `v0.1.0` / `v0.1.1` 至 GitHub Release 与 `vincentchyu/homebrew-tap` Cask；
+        5. v0.2.0 核心漏洞修复：新增纯值 `ClickEventSequencer` 消除左键卡死/误吞抬起、将 `EventTapInterceptor` 迁移至专用线程 RunLoop、按 `deviceID` 隔离 `MultiDeviceGestureEngine`、接入 `MultitouchHotplugMonitor` 触控板热插拔重连，并切换 Release 打包为固定证书签名（42 用例全通过，覆盖率 **99.40%**）。
     - **特性清单**: [feature_manifest.md](./memory/2026-12-09/feature_manifest.md)
 
 ## 2026-12-08

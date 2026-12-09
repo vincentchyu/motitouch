@@ -19,11 +19,12 @@ brew install --cask vincentchyu/tap/motitouch
 
 ### 首次启动放行与权限说明
 
-1. 若首次打开被 macOS Gatekeeper 拦截（Ad-hoc 自签名），请在终端执行放行：
+1. 若首次打开被 macOS Gatekeeper 拦截（应用未经公证），请在终端执行放行：
    ```bash
    xattr -dr com.apple.quarantine /Applications/MotiTouch.app
    ```
 2. 首次运行后，按应用内引导在 **系统设置 → 隐私与安全性** 中勾选 **辅助功能**（并在开启系统三指拖拽时勾选 **输入监控**）。
+3. 从 `v0.2.0` 起发布版使用固定证书签名：从 `v0.1.x` 升级时需在系统设置中重新勾选一次权限，此后版本升级将自动保留授权。
 
 ---
 

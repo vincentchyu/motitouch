@@ -26,7 +26,7 @@ MotiTouch 核心架构蓝图、领域规则、开发规范与防坑记忆。AI A
 ### 1.1 目标运行环境与分发形态
 - **系统基线**：macOS 15.0+（本机主力开发与运行环境为 macOS 15.8.3 Sequoia, Apple Silicon `arm64`；Release 分发构建支持 `arm64 x86_64` Universal）。
 - **工具链**：Xcode 26.1 / Swift 6.0 严格并发检查 / XcodeGen。
-- **应用形态**：极简菜单栏常驻应用（`LSUIElement = YES`，无 Dock 图标）+ 原生 SwiftUI 设置与按需触控雷达诊断窗口，配备 `Assets.xcassets/AppIcon` 应用图标并通过 `.release.env` + `scripts/release.sh`（`macos-homebrew-release`）以 Homebrew Cask 形式分发。
+- **应用形态**：极简菜单栏常驻应用（`LSUIElement = YES`，无 Dock 图标）+ 原生 SwiftUI 设置与按需触控雷达诊断窗口，配备 `Assets.xcassets/AppIcon` 应用图标并通过 `.release.env` + `scripts/release.sh`（`macos-homebrew-release`，Release 使用本机固定证书签名）以 Homebrew Cask 形式分发。
 
 ### 1.2 核心模块职责
 - **`Sources/MotiTouchCore/`**: 纯 Swift 值类型与确定性手势状态机（`TouchModels`、`GestureModels`、`PalmRejectionFilter`、`GestureStateMachine`）。零系统框架 GUI 依赖，直接被 `MotiTouchCoreTests` 独立装载运行。
@@ -72,11 +72,13 @@ MotiTouch 核心架构蓝图、领域规则、开发规范与防坑记忆。AI A
 | **核心 5 手势 (`GestureKind`)** | `threeFingerMerge`<br>`threeFingerTap`<br>`fourFingerTap`<br>`threeFingerClick`<br>`fourFingerClick` | 1. 首期聚焦这 5 个高频刚需手势，保持状态机简洁可靠；<br>2. 物理 Click 触发后立即标记周期已消费，抬指时禁止重复触发 Tap；<br>3. 三指合并在单次触摸周期内触发一次即锁定 `hasTriggeredMerge = true`，抬指归零后重置。 |
 | **三指拖拽互斥保护 (`GestureStateMachine`)** | `isThreeFingerDragging`<br>`dragLockCentroidThreshold`<br>`mergeMinConvergenceRatio` | 1. 质心平移 `>= 0.04` 且指距保持比 `> 0.82` 时立即进入本周期拖拽锁定，后续即使手指顺势并拢也不得触发 `threeFingerMerge` 或 `threeFingerTap`；<br>2. 收缩触发需满足收缩主导比（收缩幅度相对质心平移主导），避免拖拽窗口/划选文本时误关闭标签页。 |
 | **边缘防误触 (`PalmRejectionFilter`)** | `x < marginX` 或 `x > 1 - marginX` 或 `y < marginY` | 仅当触点位于边缘且接触面积 `size > palmMaxEdgeSize` 时过滤，避免误杀合法边角多指手势；非接触态（hover/leaving）不计入活跃手指数。 |
-| **休眠唤醒与设备热插拔** | `NSWorkspace.didWakeNotification`<br>`screensDidWakeNotification` | 唤醒时旧 `MTDeviceRef` 句柄会失效；必须在收到唤醒通知后先停用释放旧设备，延迟 **0.5s** 再重建设备列表并重新注册回调。 |
+| **休眠唤醒与设备热插拔 (`MultitouchHotplugMonitor`)** | `NSWorkspace.didWakeNotification`<br>`AppleMultitouchDevice` IOKit 通知 | 1. 唤醒时先停用释放旧 `MTDeviceRef`，延迟 **0.5s** 重建；<br>2. 通过 IOKit 监听 `AppleMultitouchDevice` 的 `kIOFirstMatchNotification` / `kIOTerminatedNotification`，蓝牙或外接触控板插拔后延迟 **1.0s** 自动重建并刷新 UI。 |
+| **多设备隔离 (`MultiDeviceGestureEngine`)** | `deviceID` 独立状态机<br>`primaryDeviceID` 主快照 | `MultitouchBridge` 透传 `deviceID`（`frameHandler` 为 `atomic`），每台触控板维护独立 `GestureStateMachine`，防止内建与外接蓝牙触控板混流或空帧清零手势；对外以主活跃设备快照驱动点按裁决与触控雷达。 |
+| **事件时序与专用线程 (`ClickEventSequencer` + `EventTapInterceptor`)** | 专用线程 RunLoop<br>`repostHeldMouseDown` → `repostCurrent` | 1. `CGEventTap` 运行在独立 `.userInteractive` 线程 RunLoop，22ms 计时跑在专用 `timerQueue`，不受主线程 UI 卡顿影响；<br>2. 抬起/拖动放行严格按「补发按下 → 补发当前事件」顺序执行；15ms 内并发抬起须吞并暂存（`heldUp`），裁决后成对补发或丢弃；吞抬起标记 `2.0s` 自动过期，按住拦截期间同步吞掉拖动事件。 |
 | **物理点按配对吞噬与 22ms 震动裁决 (`EventTapInterceptor` + `IOHIDButtonMonitor`)** | `leftMouseDown` / `leftMouseDragged` / `leftMouseUp` / `NSEvent(.pressure)` / `IOHID(Button 1)` | 1. 引入 `IOHIDButtonMonitor` 逐设备独立打开 Apple 触控板（`0x05AC`/`0x004C`，跳过 Karabiner 独占键盘），并联合 `NSEvent(.pressure)` 全局/本地监听；<br>2. 因 `leftMouseDown` 常比 `stage=1` 早到 6~10ms，原地 3/4 指按下时暂扣最多 `22ms` 等待震动回馈：22ms 内收到 `stage >= 1` 则吞噬并触发点按；若出现 `leftMouseDragged` 或超时无震动则补发原 `leftMouseDown`（带 `0x4D544348` 标记）并锁定拖拽态；<br>3. 触控雷达页面可见且本应用处于前台时，`ActionDispatcher` 启用 `dryRunInSelfApp` 屏蔽真实事件注入，仅打印模拟快捷操作防误关设置窗。 |
 | **自注入防死循环** | `eventSourceUserData = 0x4D544348` | 所有由 `ActionDispatcher` 通过 `CGEventPost` 注入的鼠键事件必须写入 `0x4D544348`（"MTCH"）标记；`EventTapInterceptor` 入口见此标记直接放行。 |
 | **系统手势防冲突提示** | macOS 系统设置 → 触控板 | 引导用户在系统设置中将「查询与数据检测器」由三指轻点改为用力点按或关闭，必要时关闭「拇指与三指捏合（启动台）」。 |
 
 ---
 
-*文档版本: v0.3 | 维护原则: 保持高密度架构事实与契约，变更特性后同步更新 memory_index.md 与 feature_manifest.md。*
+*文档版本: v0.4 | 维护原则: 保持高密度架构事实与契约，变更特性后同步更新 memory_index.md 与 feature_manifest.md。*

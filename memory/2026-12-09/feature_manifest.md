@@ -22,3 +22,20 @@
 - `make coverage`：执行 **29 tests, 0 failures**（总耗时 `0.046s`），`MotiTouchCoreTests.xctest` 总体覆盖率 **99.07%**（`PhysicalClickArbiter.swift` `100.00%`、`PalmRejectionFilter.swift` `100.00%`、`TouchModels.swift` `100.00%`、`GestureStateMachine.swift` `97.88%`、`GestureModels.swift` `93.22%`）。
 - `make sign`：使用 `Apple Development: vincent.yeung.bo@gmail.com (8P9JTC8C5G)` 成功重签。
 - `make release-local VERSION=v0.1.0`：生成 `x86_64 arm64` Universal `MotiTouch.app`（含 79K `AppIcon.icns`）、`MotiTouch-macOS-v0.1.0.dmg` 与 `.zip` 并通过 `codesign --verify --deep --strict`。
+
+## 4. v0.2.0 核心漏洞修复（事件时序 / 多设备隔离 / 热插拔 / 专用线程 / 固定证书发布）
+- **纯值事件时序序列器 (`ClickEventSequencer`)**：
+  - 将 `leftMouseDown` / `leftMouseDragged` / `leftMouseUp` 与震动压力阶段的时序逻辑下沉为纯 Swift 序列器，所有补发严格保证「先补发按下 → 再补发当前拖动/抬起」；
+  - 15ms 内并发到达的 `leftMouseUp` 改为吞掉并暂扣（`heldUp = true`），震动确认后不再残留吞噬标记，超时放行时成对补发按下+抬起且不锁拖拽，彻底消除左键卡死和误吞下一次抬起的隐患；
+  - 为吞抬起标记增加 `2.0s` 过期保护，并在即时拦截按住期间同步吞掉拖动事件。
+- **专用高优先级线程拦截 (`EventTapInterceptor`)**：
+  - 将 `CGEventTap` 的 RunLoop 迁移至独立 `.userInteractive` 线程（`com.vincentchyu.motitouch.eventtap`），22ms 计时器迁移至独立 `timerQueue`，不再受主线程 UI 渲染拖慢。
+- **多设备独立状态机 (`MultiDeviceGestureEngine`)**：
+  - `MultitouchBridge` 透传 `uint64_t deviceID` 且将 `frameHandler` 设为 `atomic`；
+  - 上层按 `deviceID` 独立维护 `GestureStateMachine`，以主活跃设备快照对外发布，避免内建与外接蓝牙触控板帧互相污染或空帧清零手势。
+- **IOKit 热插拔监控 (`MultitouchHotplugMonitor`)**：
+  - 监听 `AppleMultitouchDevice` 的 `kIOFirstMatchNotification` / `kIOTerminatedNotification`，蓝牙触控板重连或热插拔后自动延迟 `1.0s` 重建设备并通知 UI 刷新。
+- **固定证书发布签名**：
+  - `scripts/release.sh` 优先使用本机钥匙串固定证书（`Developer ID Application` / `Apple Development`）签发 Release 产物，升级后保留系统授权。
+- **实测回归验证**：
+  - 新增 `ClickEventSequencerTests` 与 `MultiDeviceGestureEngineTests`，全套 `make coverage` 执行 **42 tests, 0 failures**，总覆盖率 **99.40%**（`ClickEventSequencer.swift` `100.00%`、`MultiDeviceGestureEngine.swift` `100.00%`）。

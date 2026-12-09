@@ -7,19 +7,22 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
     public typealias DiagnosticHandler = @Sendable (ActiveTouchSnapshot) -> Void
     public typealias GestureEventHandler = @Sendable (GestureKind, GestureAction, Bool) -> Void
     public typealias ClickDecisionDebugHandler = @Sendable (String) -> Void
+    public typealias DevicesChangedHandler = @Sendable () -> Void
 
     private let bridge = MultitouchBridge.shared()
-    private let stateMachine = GestureStateMachine()
-    private let stateMachineLock = OSAllocatedUnfairLock()
+    private let engine = MultiDeviceGestureEngine()
+    private let engineLock = OSAllocatedUnfairLock()
     private let snapshotLock = OSAllocatedUnfairLock<ActiveTouchSnapshot>(initialState: .empty)
 
     private let actionDispatcher: ActionDispatcher
     private let hidButtonMonitor = IOHIDButtonMonitor()
+    private var hotplugMonitor: MultitouchHotplugMonitor?
     private var eventTapInterceptor: EventTapInterceptor?
 
     private let diagnosticLock = OSAllocatedUnfairLock(initialState: DiagnosticSubscriber())
     private var gestureEventHandler: GestureEventHandler?
     private var clickDecisionDebugHandler: ClickDecisionDebugHandler?
+    private var devicesChangedHandler: DevicesChangedHandler?
 
     private var wakeObservers: [NSObjectProtocol] = []
     private var reloadWorkItem: DispatchWorkItem?
@@ -34,6 +37,9 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
 
     public init(actionDispatcher: ActionDispatcher) {
         self.actionDispatcher = actionDispatcher
+        self.hotplugMonitor = MultitouchHotplugMonitor(queue: reloadQueue) { [weak self] in
+            self?.scheduleDeviceReload(delay: 1.0)
+        }
         observeSystemWakeNotifications()
     }
 
@@ -68,11 +74,11 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
         hidButtonMonitor.openedDeviceNames
     }
 
-    /// 更新手势配置（同步推送给动作调度器与状态机阈值）
+    /// 更新手势配置（同步推送给动作调度器与多设备状态机阈值）
     public func applyConfig(_ config: MotiTouchConfig) {
         actionDispatcher.updateConfig(config)
-        stateMachineLock.withLock {
-            stateMachine.updateThresholds(config.thresholds)
+        engineLock.withLock {
+            engine.updateThresholds(config.thresholds)
         }
     }
 
@@ -89,6 +95,11 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
     /// 设置点击事件放行/拦截调试回调（用于触控雷达排查三指拖拽与物理点按判定）
     public func setClickDecisionDebugHandler(_ handler: @escaping ClickDecisionDebugHandler) {
         clickDecisionDebugHandler = handler
+    }
+
+    /// 设置触控设备数量或热插拔状态变更回调（供 UI 刷新设备数与监听态）
+    public func setDevicesChangedHandler(_ handler: @escaping DevicesChangedHandler) {
+        devicesChangedHandler = handler
     }
 
     /// 按需订阅诊断帧（仅在触控雷达界面可见时启用，退出立即传 nil 退订）
@@ -113,23 +124,16 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
                 },
                 onPhysicalClickConsumed: { [weak self] in
                     guard let self else { return }
-                    self.stateMachineLock.withLock {
-                        self.stateMachine.markPhysicalClickConsumed()
+                    self.engineLock.withLock {
+                        self.engine.markPhysicalClickConsumed()
                     }
                 },
                 onSystemDragPassthrough: { [weak self] in
                     guard let self else { return }
-                    self.stateMachineLock.withLock {
-                        self.stateMachine.markSystemThreeFingerDragDetected()
+                    let updatedSnapshot = self.engineLock.withLock {
+                        self.engine.markSystemThreeFingerDragDetected()
                     }
-                    self.snapshotLock.withLock { snapshot in
-                        snapshot = ActiveTouchSnapshot(
-                            timestamp: snapshot.timestamp,
-                            activePoints: snapshot.activePoints,
-                            isThreeFingerDragging: true,
-                            maxFingerDisplacement: snapshot.maxFingerDisplacement
-                        )
-                    }
+                    self.snapshotLock.withLock { $0 = updatedSnapshot }
                 },
                 onGestureTriggered: { [weak self] gesture, action, isSimulated in
                     self?.gestureEventHandler?(gesture, action, isSimulated)
@@ -140,12 +144,13 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
             )
         }
 
+        _ = hotplugMonitor?.start()
         _ = hidButtonMonitor.start()
         _ = eventTapInterceptor?.start()
 
-        return bridge.start { [weak self] timestamp, touchesPtr, count in
+        return bridge.start { [weak self] deviceID, timestamp, touchesPtr, count in
             guard let self else { return }
-            self.handleBridgeFrame(timestamp: timestamp, touchesPtr: touchesPtr, count: count)
+            self.handleBridgeFrame(deviceID: deviceID, timestamp: timestamp, touchesPtr: touchesPtr, count: count)
         }
     }
 
@@ -153,11 +158,12 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
     public func stop() {
         reloadWorkItem?.cancel()
         reloadWorkItem = nil
+        hotplugMonitor?.stop()
         bridge.stop()
         eventTapInterceptor?.stop()
         hidButtonMonitor.stop()
-        stateMachineLock.withLock {
-            stateMachine.reset()
+        engineLock.withLock {
+            engine.reset()
         }
         snapshotLock.withLock { $0 = .empty }
     }
@@ -170,6 +176,7 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
     }
 
     private func handleBridgeFrame(
+        deviceID: UInt64,
         timestamp: Double,
         touchesPtr: UnsafePointer<MTBridgeTouch>?,
         count: Int32
@@ -194,8 +201,8 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
         }
 
         let frame = TouchFrame(timestamp: timestamp, points: points)
-        let result = stateMachineLock.withLock {
-            stateMachine.process(frame: frame)
+        let result = engineLock.withLock {
+            engine.process(deviceID: deviceID, frame: frame)
         }
 
         snapshotLock.withLock { $0 = result.snapshot }
@@ -233,19 +240,19 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
         ]
         for name in names {
             let token = center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
-                self?.scheduleDeviceReloadAfterWake()
+                self?.scheduleDeviceReload(delay: 0.5)
             }
             wakeObservers.append(token)
         }
     }
 
-    private func scheduleDeviceReloadAfterWake() {
+    private func scheduleDeviceReload(delay: Double) {
         reloadQueue.async { [weak self] in
             guard let self else { return }
             self.reloadWorkItem?.cancel()
             self.bridge.stop()
-            self.stateMachineLock.withLock {
-                self.stateMachine.reset()
+            self.engineLock.withLock {
+                self.engine.reset()
             }
             self.snapshotLock.withLock { $0 = .empty }
 
@@ -253,17 +260,19 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
                 guard let self else { return }
                 _ = self.bridge.reloadDevices()
                 if !self.bridge.isRunning {
-                    _ = self.bridge.start { [weak self] timestamp, touchesPtr, count in
-                        self?.handleBridgeFrame(timestamp: timestamp, touchesPtr: touchesPtr, count: count)
+                    _ = self.bridge.start { [weak self] deviceID, timestamp, touchesPtr, count in
+                        self?.handleBridgeFrame(deviceID: deviceID, timestamp: timestamp, touchesPtr: touchesPtr, count: count)
                     }
                 }
                 DispatchQueue.main.async { [weak self] in
-                    _ = self?.hidButtonMonitor.start()
-                    _ = self?.eventTapInterceptor?.start()
+                    guard let self else { return }
+                    _ = self.hidButtonMonitor.start()
+                    _ = self.eventTapInterceptor?.start()
+                    self.devicesChangedHandler?()
                 }
             }
             self.reloadWorkItem = work
-            self.reloadQueue.asyncAfter(deadline: .now() + 0.5, execute: work)
+            self.reloadQueue.asyncAfter(deadline: .now() + delay, execute: work)
         }
     }
 }

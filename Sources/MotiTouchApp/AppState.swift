@@ -90,6 +90,11 @@ public final class AppState {
                 self.appendClickDecisionLog(line)
             }
         }
+        manager.setDevicesChangedHandler { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.refreshSystemStatus()
+            }
+        }
 
         _ = manager.start()
         refreshSystemStatus()

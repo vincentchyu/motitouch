@@ -54,16 +54,16 @@ static MultitouchBridge * __weak gActiveBridge = nil;
     NSMutableArray<NSValue *> *_activeDevices;
     BOOL _isRunning;
 }
-@property (nonatomic, copy, nullable) MTFrameHandler frameHandler;
-- (void)handleRawTouches:(MTTouch *)data count:(int32_t)nFingers timestamp:(double)timestamp;
+@property (atomic, copy, nullable) MTFrameHandler frameHandler;
+- (void)handleRawTouches:(MTTouch *)data count:(int32_t)nFingers timestamp:(double)timestamp deviceID:(uint64_t)deviceID;
 @end
 
 static int MTGlobalContactCallback(MTDeviceRef device, MTTouch *data, int32_t nFingers, double timestamp, int32_t frame) {
-    (void)device;
     (void)frame;
     MultitouchBridge *bridge = gActiveBridge;
     if (bridge != nil) {
-        [bridge handleRawTouches:data count:nFingers timestamp:timestamp];
+        uint64_t deviceID = (uint64_t)(uintptr_t)device;
+        [bridge handleRawTouches:data count:nFingers timestamp:timestamp deviceID:deviceID];
     }
     return 0;
 }
@@ -196,13 +196,13 @@ static int MTGlobalContactCallback(MTDeviceRef device, MTTouch *data, int32_t nF
     _isRunning = NO;
 }
 
-- (void)handleRawTouches:(MTTouch *)data count:(int32_t)nFingers timestamp:(double)timestamp {
+- (void)handleRawTouches:(MTTouch *)data count:(int32_t)nFingers timestamp:(double)timestamp deviceID:(uint64_t)deviceID {
     MTFrameHandler handler = self.frameHandler;
     if (handler == nil) {
         return;
     }
     if (data == NULL || nFingers <= 0) {
-        handler(timestamp, NULL, 0);
+        handler(deviceID, timestamp, NULL, 0);
         return;
     }
 
@@ -216,7 +216,7 @@ static int MTGlobalContactCallback(MTDeviceRef device, MTTouch *data, int32_t nF
         stackBuffer[i].density = data[i].density;
         stackBuffer[i].state = data[i].state;
     }
-    handler(timestamp, stackBuffer, safeCount);
+    handler(deviceID, timestamp, stackBuffer, safeCount);
 }
 
 @end

@@ -226,7 +226,14 @@ if [ "$SKIP_BUILD" = false ]; then
       TARGET_APP="$DIST_DIR/$APP_BUNDLE_NAME"
       rm -rf "$TARGET_APP"
       cp -R "$BUILT_APP" "$TARGET_APP"
-      codesign --force --deep --sign - "$TARGET_APP"
+      RELEASE_SIGN_IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | grep -oE '"(Developer ID Application:[^"]+|Apple Development:[^"]+)"' | head -n 1 | tr -d '"')}"
+      if [ -n "$RELEASE_SIGN_IDENTITY" ]; then
+        codesign --force --deep --sign "$RELEASE_SIGN_IDENTITY" "$TARGET_APP"
+        echo "🔏 已使用固定证书签名: $RELEASE_SIGN_IDENTITY"
+      else
+        echo "⚠️ 未找到固定证书，回退 Ad-hoc 签名（升级后需重新授权）" >&2
+        codesign --force --deep --sign - "$TARGET_APP"
+      fi
       verify_universal "$TARGET_APP/Contents/MacOS/$APP_DISPLAY_NAME"
 
       TMP_DMG="$DIST_DIR/_tmp_dmg"
