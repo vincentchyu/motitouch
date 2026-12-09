@@ -19,7 +19,7 @@ brew install --cask vincentchyu/tap/motitouch
 
 ### 首次启动放行与权限说明
 
-1. 若首次打开被 macOS Gatekeeper 拦截（应用未经公证），请在终端执行放行：
+1. 通过 Homebrew Cask 安装时会自动执行 `postflight` 清理 Gatekeeper 隔离属性，安装完成后可直接启动；若为手动下载 DMG/ZIP 安装并被系统拦截，请在终端执行放行：
    ```bash
    xattr -dr com.apple.quarantine /Applications/MotiTouch.app
    ```

@@ -35,7 +35,8 @@
   - 上层按 `deviceID` 独立维护 `GestureStateMachine`，以主活跃设备快照对外发布，避免内建与外接蓝牙触控板帧互相污染或空帧清零手势。
 - **IOKit 热插拔监控 (`MultitouchHotplugMonitor`)**：
   - 监听 `AppleMultitouchDevice` 的 `kIOFirstMatchNotification` / `kIOTerminatedNotification`，蓝牙触控板重连或热插拔后自动延迟 `1.0s` 重建设备并通知 UI 刷新。
-- **固定证书发布签名**：
-  - `scripts/release.sh` 优先使用本机钥匙串固定证书（`Developer ID Application` / `Apple Development`）签发 Release 产物，升级后保留系统授权。
+- **固定证书发布签名与 Cask 自动去隔离**：
+  - `scripts/release.sh` 优先使用本机钥匙串固定证书（`Developer ID Application` / `Apple Development`）签发 Release 产物，升级后保留系统授权；
+  - `.release.env` 开启 `CASK_AUTO_CLEAR_QUARANTINE="true"`，Homebrew Cask 配方增加 `postflight` 自动清理 `com.apple.quarantine` 属性，安装后即开即用。
 - **实测回归验证**：
   - 新增 `ClickEventSequencerTests` 与 `MultiDeviceGestureEngineTests`，全套 `make coverage` 执行 **42 tests, 0 failures**，总覆盖率 **99.40%**（`ClickEventSequencer.swift` `100.00%`、`MultiDeviceGestureEngine.swift` `100.00%`）。
