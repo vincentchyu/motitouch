@@ -9,6 +9,14 @@
 
 ---
 
+## 界面预览
+
+![MotiTouch 界面预览 1](docs/images/screenshot-1.png)
+
+![MotiTouch 界面预览 2](docs/images/screenshot-2.png)
+
+---
+
 ## Homebrew 安装
 
 ```bash
