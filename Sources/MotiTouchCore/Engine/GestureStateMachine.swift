@@ -11,7 +11,7 @@ public struct StateMachineStepResult: Sendable, Equatable {
     }
 }
 
-/// 纯值确定性手势状态机（负责三指合并与三/四指轻触判定，并与物理点按互斥）
+/// 纯值确定性手势状态机（负责三指合并与四指轻触判定，并与物理点按互斥）
 public final class GestureStateMachine: @unchecked Sendable {
     private var thresholds: GestureThresholds
     private let filter = PalmRejectionFilter()
@@ -41,17 +41,6 @@ public final class GestureStateMachine: @unchecked Sendable {
     /// 标记当前触摸周期已被物理点按（Click）消费，抬指时禁止重复触发轻触（Tap）
     public func markPhysicalClickConsumed() {
         wasPhysicalClickConsumed = true
-    }
-
-    /// 外部事件拦截器放行系统三指拖拽合成点击时调用，立即锁定当前周期为拖拽态
-    public func markSystemThreeFingerDragDetected() {
-        isThreeFingerDragging = true
-        latestSnapshot = ActiveTouchSnapshot(
-            timestamp: latestSnapshot.timestamp,
-            activePoints: latestSnapshot.activePoints,
-            isThreeFingerDragging: true,
-            maxFingerDisplacement: latestSnapshot.maxFingerDisplacement
-        )
     }
 
     /// 强制重置状态机（设备休眠唤醒或断开重连时调用）
@@ -147,12 +136,9 @@ public final class GestureStateMachine: @unchecked Sendable {
             mergeStartCentroid = nil
         }
 
-        let maxDisplacement = maxDisplacementByID.values.max() ?? 0
         let snapshot = ActiveTouchSnapshot(
             timestamp: frame.timestamp,
-            activePoints: activePoints,
-            isThreeFingerDragging: isThreeFingerDragging,
-            maxFingerDisplacement: maxDisplacement
+            activePoints: activePoints
         )
         latestSnapshot = snapshot
         return StateMachineStepResult(triggeredGesture: triggered, snapshot: snapshot)
@@ -173,8 +159,6 @@ public final class GestureStateMachine: @unchecked Sendable {
         }
 
         switch maxFingersInCycle {
-        case 3:
-            return .threeFingerTap
         case 4:
             return .fourFingerTap
         default:

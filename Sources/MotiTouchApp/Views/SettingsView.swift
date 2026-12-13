@@ -56,7 +56,7 @@ private struct GesturesTabView: View {
                 }
             }
 
-            Section("核心 5 手势动作配置") {
+            Section("手势动作配置") {
                 ForEach(GestureKind.allCases) { kind in
                     GestureActionRow(
                         kind: kind,
@@ -94,7 +94,7 @@ private struct GestureActionRow: View {
         case refreshPage = "刷新页面 (⌘R)"
         case prevTab = "上一标签页 (⇧⌘[)"
         case nextTab = "下一标签页 (⇧⌘])"
-        case toggleFullScreen = "进入 / 退出全屏 (⌃⌘F)"
+        case toggleFullScreen = "进入 / 退出全屏"
         case quitApp = "退出应用 (⌘Q)"
 
         var id: String { rawValue }
@@ -108,7 +108,7 @@ private struct GestureActionRow: View {
             case .refreshPage: return .keyCombo(.refreshPage)
             case .prevTab: return .keyCombo(.prevTab)
             case .nextTab: return .keyCombo(.nextTab)
-            case .toggleFullScreen: return .keyCombo(.toggleFullScreen)
+            case .toggleFullScreen: return .toggleFullScreen
             case .quitApp: return .keyCombo(.quitApp)
             }
         }
@@ -117,6 +117,7 @@ private struct GestureActionRow: View {
             switch action {
             case .none: return .none
             case .middleClick: return .middleClick
+            case .toggleFullScreen: return .toggleFullScreen
             case .keyCombo(let combo):
                 return ActionPreset.allCases.first(where: { $0.action == .keyCombo(combo) }) ?? .closeTab
             }
@@ -402,7 +403,7 @@ private struct TouchRadarTabView: View {
 
                 GroupBox {
                     if appState.clickDecisionLogs.isEmpty {
-                        Text("暂无演练或点击记录；可在当前窗口直接测试三指合并、轻触与重按，仅打印模拟结果不会关闭窗口。")
+                        Text("暂无演练或点击记录；可在当前窗口直接测试三指合并与四指轻触、双击、点按，仅打印模拟结果不会关闭窗口。")
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -463,29 +464,6 @@ private struct SystemSetupTabView: View {
                 }
             }
 
-            if appState.isSystemThreeFingerDragEnabled && !appState.isHIDButtonMonitorRunning {
-                Section("三指拖拽 + 三指点按共存必需授权") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("检测到你的电脑已开启系统「三指拖拽」：需要启用 IOHID 硬件物理按键监测，才能区分「三指轻放拖拽」与「真正按出震动的物理点按」。")
-                            .font(.callout)
-                        Text("当前状态：\(appState.isInputMonitoringGranted ? "已授权输入监控，请点击重启以使硬件监测生效" : "尚未授予「输入监控」权限（错误码 \(appState.hidOpenStatusHex)）")")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                        HStack {
-                            Button("一键授权输入监控") {
-                                appState.requestInputMonitoringOnboarding()
-                            }
-                            Spacer()
-                            Button("重启 MotiTouch 使生效") {
-                                appState.relaunchApp()
-                            }
-                            .buttonStyle(.borderedProminent)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-
             Section("运行状态") {
                 LabeledContent("代码签名身份") {
                     switch appState.codeSigningStatus {
@@ -507,42 +485,19 @@ private struct SystemSetupTabView: View {
                 LabeledContent("已绑定触控板设备") {
                     Text("\(appState.connectedDeviceCount) 台")
                 }
-                LabeledContent("物理点按拦截 (CGEventTap)") {
+                LabeledContent("四指物理点按拦截 (CGEventTap)") {
                     Text(appState.isEventTapRunning ? "运行中" : "未启动（需辅助功能权限）")
                         .foregroundStyle(appState.isEventTapRunning ? .green : .orange)
-                }
-                LabeledContent("硬件物理按键监测 (IOHID)") {
-                    if appState.isHIDButtonMonitorRunning {
-                        let names = appState.hidDeviceNames.joined(separator: ", ")
-                        Text("运行中（\(names.isEmpty ? "已绑定触控板" : names)）")
-                            .foregroundStyle(.green)
-                    } else {
-                        Text("未启动 (\(appState.hidOpenStatusHex))，需输入监控并重启")
-                            .foregroundStyle(.orange)
-                    }
-                }
-                LabeledContent("系统「三指拖拽」探测") {
-                    Text(appState.isSystemThreeFingerDragEnabled ? "已开启 · 自动放行三指拖拽合成事件" : "未开启")
-                        .foregroundStyle(appState.isSystemThreeFingerDragEnabled ? .green : .secondary)
                 }
             }
 
             Section("系统权限检查") {
-                LabeledContent("辅助功能（拦截 3/4 指物理点按）") {
+                LabeledContent("辅助功能（拦截四指点按与系统全屏）") {
                     HStack {
                         Text(appState.isAccessibilityTrusted ? "已授权" : "未授权")
                             .foregroundStyle(appState.isAccessibilityTrusted ? .green : .red)
                         Button("请求 / 打开设置") {
                             appState.requestAccessibilityOnboarding()
-                        }
-                    }
-                }
-                LabeledContent("输入监控（IOHID 硬件物理按键监测）") {
-                    HStack {
-                        Text(appState.isInputMonitoringGranted ? "已授权" : "未授权")
-                            .foregroundStyle(appState.isInputMonitoringGranted ? .green : .orange)
-                        Button("请求 / 打开设置") {
-                            appState.requestInputMonitoringOnboarding()
                         }
                     }
                 }
@@ -558,9 +513,7 @@ private struct SystemSetupTabView: View {
             }
 
             Section("系统防冲突必改设置") {
-                Text("1. 打开「系统设置 → 触控板 → 光标与点按」，将「查询与数据检测器」从三指轻点改为「用力点按」或「关闭」，防止触发系统词典弹窗。")
-                    .font(.callout)
-                Text("2. 打开「系统设置 → 触控板 → 更多手势」，如习惯靠近拇指的三指合并，建议关闭「启动台（拇指与三指捏合）」。")
+                Text("打开「系统设置 → 触控板 → 更多手势」，如习惯靠近拇指的三指合并，建议关闭「启动台（拇指与三指捏合）」。")
                     .font(.callout)
                 HStack {
                     Spacer()

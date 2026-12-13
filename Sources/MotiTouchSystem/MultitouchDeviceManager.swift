@@ -15,11 +15,12 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
     private let snapshotLock = OSAllocatedUnfairLock<ActiveTouchSnapshot>(initialState: .empty)
 
     private let actionDispatcher: ActionDispatcher
-    private let hidButtonMonitor = IOHIDButtonMonitor()
     private var hotplugMonitor: MultitouchHotplugMonitor?
     private var eventTapInterceptor: EventTapInterceptor?
 
     private let diagnosticLock = OSAllocatedUnfairLock(initialState: DiagnosticSubscriber())
+    private let tapSequenceLock = OSAllocatedUnfairLock(initialState: TapSequenceRuntimeState())
+    private let tapSequenceQueue = DispatchQueue(label: "com.vincentchyu.motitouch.tap-sequence", qos: .userInteractive)
     private var gestureEventHandler: GestureEventHandler?
     private var clickDecisionDebugHandler: ClickDecisionDebugHandler?
     private var devicesChangedHandler: DevicesChangedHandler?
@@ -27,6 +28,8 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
     private var wakeObservers: [NSObjectProtocol] = []
     private var reloadWorkItem: DispatchWorkItem?
     private let reloadQueue = DispatchQueue(label: "com.vincentchyu.motitouch.reload")
+    private let reloadQueueKey = DispatchSpecificKey<UInt8>()
+    private let reloadGeneration = OSAllocatedUnfairLock<UInt64>(initialState: 0)
 
     private struct DiagnosticSubscriber {
         var handler: DiagnosticHandler?
@@ -35,8 +38,19 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
         let minInterval: CFAbsoluteTime = 1.0 / 30.0
     }
 
+    private struct TapSequenceKey: Hashable, Sendable {
+        let deviceID: UInt64
+        let id: UInt64
+    }
+
+    private struct TapSequenceRuntimeState: @unchecked Sendable {
+        var recognizers: [UInt64: TapSequenceRecognizer] = [:]
+        var timeoutWorkItems: [TapSequenceKey: SendableBox<DispatchWorkItem>] = [:]
+    }
+
     public init(actionDispatcher: ActionDispatcher) {
         self.actionDispatcher = actionDispatcher
+        reloadQueue.setSpecific(key: reloadQueueKey, value: 1)
         self.hotplugMonitor = MultitouchHotplugMonitor(queue: reloadQueue) { [weak self] in
             self?.scheduleDeviceReload(delay: 1.0)
         }
@@ -62,18 +76,6 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
         eventTapInterceptor?.isRunning ?? false
     }
 
-    public var isHIDButtonMonitorRunning: Bool {
-        hidButtonMonitor.isRunning
-    }
-
-    public var hidOpenStatusHex: String {
-        hidButtonMonitor.lastOpenStatusHex
-    }
-
-    public var hidDeviceNames: [String] {
-        hidButtonMonitor.openedDeviceNames
-    }
-
     /// 更新手势配置（同步推送给动作调度器与多设备状态机阈值）
     public func applyConfig(_ config: MotiTouchConfig) {
         actionDispatcher.updateConfig(config)
@@ -92,7 +94,7 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
         gestureEventHandler = handler
     }
 
-    /// 设置点击事件放行/拦截调试回调（用于触控雷达排查三指拖拽与物理点按判定）
+    /// 设置点击事件放行/拦截调试回调（用于触控雷达排查四指物理点按判定）
     public func setClickDecisionDebugHandler(_ handler: @escaping ClickDecisionDebugHandler) {
         clickDecisionDebugHandler = handler
     }
@@ -113,27 +115,19 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
     /// 启动底层多点触控监听与物理点按拦截
     @discardableResult
     public func start() -> Bool {
+        cancelScheduledReload()
+
         if eventTapInterceptor == nil {
             eventTapInterceptor = EventTapInterceptor(
                 actionDispatcher: actionDispatcher,
                 snapshotProvider: { [weak self] in
                     self?.snapshotLock.withLock { $0 } ?? .empty
                 },
-                hardwareButtonStateProvider: { [weak self] in
-                    self?.hidButtonMonitor.currentSnapshot() ?? (false, false, false, 0)
-                },
                 onPhysicalClickConsumed: { [weak self] in
                     guard let self else { return }
                     self.engineLock.withLock {
                         self.engine.markPhysicalClickConsumed()
                     }
-                },
-                onSystemDragPassthrough: { [weak self] in
-                    guard let self else { return }
-                    let updatedSnapshot = self.engineLock.withLock {
-                        self.engine.markSystemThreeFingerDragDetected()
-                    }
-                    self.snapshotLock.withLock { $0 = updatedSnapshot }
                 },
                 onGestureTriggered: { [weak self] gesture, action, isSimulated in
                     self?.gestureEventHandler?(gesture, action, isSimulated)
@@ -144,34 +138,34 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
             )
         }
 
-        _ = hotplugMonitor?.start()
-        _ = hidButtonMonitor.start()
-        _ = eventTapInterceptor?.start()
-
-        return bridge.start { [weak self] deviceID, timestamp, touchesPtr, count in
+        let hotplugStarted = hotplugMonitor?.start() ?? false
+        let eventTapStarted = eventTapInterceptor?.start() ?? false
+        let bridgeStarted = bridge.start { [weak self] deviceID, timestamp, touchesPtr, count in
             guard let self else { return }
             self.handleBridgeFrame(deviceID: deviceID, timestamp: timestamp, touchesPtr: touchesPtr, count: count)
         }
+        clickDecisionDebugHandler?(
+            "监听启动 [hotplug=\(hotplugStarted ? 1 : 0) eventTap=\(eventTapStarted ? 1 : 0) bridge=\(bridgeStarted ? 1 : 0)]"
+        )
+        return bridgeStarted
     }
 
     /// 停止监听与事件拦截
     public func stop() {
-        reloadWorkItem?.cancel()
-        reloadWorkItem = nil
+        cancelScheduledReload()
+        resetTapSequenceRecognizers()
         hotplugMonitor?.stop()
         bridge.stop()
         eventTapInterceptor?.stop()
-        hidButtonMonitor.stop()
         engineLock.withLock {
             engine.reset()
         }
         snapshotLock.withLock { $0 = .empty }
     }
 
-    /// 刷新事件拦截器与硬件按键监听（用户在系统设置授予权限后调用）
+    /// 重新启动事件拦截器（用户在系统设置授予权限后调用）
     @discardableResult
     public func refreshEventTap() -> Bool {
-        _ = hidButtonMonitor.start()
         return eventTapInterceptor?.start() ?? false
     }
 
@@ -208,10 +202,7 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
         snapshotLock.withLock { $0 = result.snapshot }
 
         if let triggered = result.triggeredGesture {
-            let notifyHandler = gestureEventHandler
-            actionDispatcher.dispatchIfActive(gesture: triggered) { executedAction, isSimulated in
-                notifyHandler?(triggered, executedAction, isSimulated)
-            }
+            routeGesture(triggered, deviceID: deviceID, timestamp: timestamp)
         }
 
         emitDiagnosticIfSubscribed(snapshot: result.snapshot)
@@ -249,30 +240,139 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
     private func scheduleDeviceReload(delay: Double) {
         reloadQueue.async { [weak self] in
             guard let self else { return }
+            let generation = self.reloadGeneration.withLock { current -> UInt64 in
+                current &+= 1
+                return current
+            }
             self.reloadWorkItem?.cancel()
             self.bridge.stop()
             self.engineLock.withLock {
                 self.engine.reset()
             }
             self.snapshotLock.withLock { $0 = .empty }
+            self.resetTapSequenceRecognizers()
 
             let work = DispatchWorkItem { [weak self] in
-                guard let self else { return }
-                _ = self.bridge.reloadDevices()
-                if !self.bridge.isRunning {
-                    _ = self.bridge.start { [weak self] deviceID, timestamp, touchesPtr, count in
-                        self?.handleBridgeFrame(deviceID: deviceID, timestamp: timestamp, touchesPtr: touchesPtr, count: count)
-                    }
-                }
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    _ = self.hidButtonMonitor.start()
-                    _ = self.eventTapInterceptor?.start()
-                    self.devicesChangedHandler?()
-                }
+                self?.reloadDevicesAfterWake(generation: generation)
             }
             self.reloadWorkItem = work
             self.reloadQueue.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    }
+
+    /// 唤醒后单次重建触控设备；失败时由热插拔通知或用户手动重连再次尝试。
+    private func reloadDevicesAfterWake(generation: UInt64) {
+        guard reloadGeneration.withLock({ $0 == generation }) else { return }
+
+        let bridgeStarted = bridge.start { [weak self] deviceID, timestamp, touchesPtr, count in
+            self?.handleBridgeFrame(deviceID: deviceID, timestamp: timestamp, touchesPtr: touchesPtr, count: count)
+        }
+        guard reloadGeneration.withLock({ $0 == generation }) else { return }
+        let eventTapStarted = eventTapInterceptor?.start() ?? false
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            guard self.reloadGeneration.withLock({ $0 == generation }) else { return }
+            self.clickDecisionDebugHandler?(
+                "唤醒恢复 [eventTap=\(eventTapStarted ? 1 : 0) bridge=\(bridgeStarted ? 1 : 0)]"
+            )
+            self.devicesChangedHandler?()
+        }
+    }
+
+    private func routeGesture(_ gesture: GestureKind, deviceID: UInt64, timestamp: Double) {
+        guard let doubleGesture = gesture.doubleTapCounterpart else {
+            dispatchGesture(gesture)
+            return
+        }
+
+        let doubleTapEnabled = actionDispatcher.resolvedAction(for: doubleGesture).isActive
+        let (effects, dispatchImmediately) = tapSequenceLock.withLock { state -> ([TapSequenceEffect], Bool) in
+            var recognizer = state.recognizers[deviceID] ?? TapSequenceRecognizer()
+            if !doubleTapEnabled {
+                guard let pending = recognizer.pending else { return ([], true) }
+                let settledSingle = recognizer.resolveSingle(id: pending.id)
+                state.recognizers[deviceID] = recognizer
+                return ([.cancelSingle(id: pending.id)] + settledSingle + [.dispatch(gesture)], false)
+            }
+
+            let effects = recognizer.receiveTap(gesture: gesture, timestamp: timestamp)
+            state.recognizers[deviceID] = recognizer
+            return (effects, false)
+        }
+        if dispatchImmediately {
+            dispatchGesture(gesture)
+            return
+        }
+        performTapSequenceEffects(effects, deviceID: deviceID)
+    }
+
+    private func performTapSequenceEffects(_ effects: [TapSequenceEffect], deviceID: UInt64) {
+        for effect in effects {
+            switch effect {
+            case .scheduleSingle(let id, _, let delay):
+                let key = TapSequenceKey(deviceID: deviceID, id: id)
+                let workItem = DispatchWorkItem { [weak self] in
+                    self?.resolvePendingSingleTap(key)
+                }
+                let workItemBox = SendableBox(value: workItem)
+                tapSequenceLock.withLock { state in
+                    state.timeoutWorkItems[key] = workItemBox
+                }
+                tapSequenceQueue.asyncAfter(deadline: .now() + delay, execute: workItemBox.value)
+
+            case .cancelSingle(let id):
+                let key = TapSequenceKey(deviceID: deviceID, id: id)
+                let removed = tapSequenceLock.withLock { $0.timeoutWorkItems.removeValue(forKey: key) }
+                removed?.value.cancel()
+
+            case .dispatch(let triggeredGesture):
+                dispatchGesture(triggeredGesture)
+            }
+        }
+    }
+
+    private func resolvePendingSingleTap(_ key: TapSequenceKey) {
+        let effects = tapSequenceLock.withLock { state -> [TapSequenceEffect] in
+            state.timeoutWorkItems.removeValue(forKey: key)
+            guard var recognizer = state.recognizers[key.deviceID] else { return [] }
+            let effects = recognizer.resolveSingle(id: key.id)
+            state.recognizers[key.deviceID] = recognizer
+            return effects
+        }
+        performTapSequenceEffects(effects, deviceID: key.deviceID)
+    }
+
+    private func resetTapSequenceRecognizers() {
+        let workItems = tapSequenceLock.withLock { state -> [SendableBox<DispatchWorkItem>] in
+            let items = Array(state.timeoutWorkItems.values)
+            state.timeoutWorkItems.removeAll()
+            state.recognizers.removeAll()
+            return items
+        }
+        for item in workItems {
+            item.value.cancel()
+        }
+    }
+
+    private func dispatchGesture(_ gesture: GestureKind) {
+        let notifyHandler = gestureEventHandler
+        actionDispatcher.dispatchIfActive(gesture: gesture) { executedAction, isSimulated in
+            notifyHandler?(gesture, executedAction, isSimulated)
+        }
+    }
+
+    /// 使已排队的唤醒重连失效，避免手动重连完成后旧任务再次重启监听器。
+    private func cancelScheduledReload() {
+        let invalidate = {
+            self.reloadGeneration.withLock { $0 &+= 1 }
+            self.reloadWorkItem?.cancel()
+            self.reloadWorkItem = nil
+        }
+
+        if DispatchQueue.getSpecific(key: reloadQueueKey) != nil {
+            invalidate()
+        } else {
+            reloadQueue.sync(execute: invalidate)
         }
     }
 }

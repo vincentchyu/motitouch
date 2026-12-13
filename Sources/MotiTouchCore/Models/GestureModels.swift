@@ -1,11 +1,10 @@
 import Foundation
 
-/// 首期聚焦的 5 个核心刚需手势
+/// 核心触控手势（三指轻触/双击/点按已移除，旧配置中的对应键在解码时被忽略）
 public enum GestureKind: String, CaseIterable, Identifiable, Sendable, Codable {
     case threeFingerMerge
-    case threeFingerTap
     case fourFingerTap
-    case threeFingerClick
+    case fourFingerDoubleTap
     case fourFingerClick
 
     public var id: String { rawValue }
@@ -14,9 +13,8 @@ public enum GestureKind: String, CaseIterable, Identifiable, Sendable, Codable {
     public var title: String {
         switch self {
         case .threeFingerMerge: return "三指合并（平行合拢）"
-        case .threeFingerTap: return "三指轻触（Tap）"
         case .fourFingerTap: return "四指轻触（Tap）"
-        case .threeFingerClick: return "三指点按（物理按压）"
+        case .fourFingerDoubleTap: return "四指快速轻触两次"
         case .fourFingerClick: return "四指点按（物理按压）"
         }
     }
@@ -25,11 +23,38 @@ public enum GestureKind: String, CaseIterable, Identifiable, Sendable, Codable {
     public var subtitle: String {
         switch self {
         case .threeFingerMerge: return "食指、中指、无名指平行向内收拢，无需拇指对捏"
-        case .threeFingerTap: return "三指轻碰触控板后快速抬起（<180ms）"
         case .fourFingerTap: return "四指轻碰触控板后快速抬起（<180ms）"
-        case .threeFingerClick: return "三指同时物理按下触控板并吞掉原左键点击"
+        case .fourFingerDoubleTap: return "两次四指轻触，间隔不超过 350ms；启用后单击会等待判定"
         case .fourFingerClick: return "四指同时物理按下触控板并吞掉原左键点击"
         }
+    }
+
+    /// 对应的双击手势（仅四指轻触有）
+    public var doubleTapCounterpart: GestureKind? {
+        self == .fourFingerTap ? .fourFingerDoubleTap : nil
+    }
+}
+
+/// 手势到动作的映射表；解码时忽略未知（已移除）手势，避免升级后整份配置作废
+public typealias GestureActionMap = [GestureKind: GestureAction]
+
+extension KeyedDecodingContainer {
+    /// 字典以「键、值交替」的数组形式持久化；遇到已删除的手势键时跳过该对
+    func decodeGestureActionMap(forKey key: Key) throws -> GestureActionMap {
+        var array = try nestedUnkeyedContainer(forKey: key)
+        var result: GestureActionMap = [:]
+        while !array.isAtEnd {
+            let rawKey = try array.decode(String.self)
+            let decodedAction = try array.decode(GestureAction.self)
+            if let kind = GestureKind(rawValue: rawKey) {
+                if case .keyCombo(let combo) = decodedAction, combo == .toggleFullScreen {
+                    result[kind] = .toggleFullScreen
+                } else {
+                    result[kind] = decodedAction
+                }
+            }
+        }
+        return result
     }
 }
 
@@ -87,6 +112,7 @@ public struct KeyCombo: Sendable, Codable, Equatable, Hashable {
 public enum GestureAction: Sendable, Codable, Equatable, Hashable {
     case none
     case middleClick
+    case toggleFullScreen
     case keyCombo(KeyCombo)
 
     public var displayName: String {
@@ -95,6 +121,8 @@ public enum GestureAction: Sendable, Codable, Equatable, Hashable {
             return "无动作（不拦截）"
         case .middleClick:
             return "鼠标中键点击"
+        case .toggleFullScreen:
+            return "进入 / 退出全屏"
         case .keyCombo(let combo):
             return "快捷键 \(combo.displayString)"
         }
@@ -112,14 +140,27 @@ public struct AppGestureRule: Identifiable, Sendable, Codable, Equatable {
     public var bundleIdentifier: String
     public var appName: String
     public var isDisabledAll: Bool
-    public var overrides: [GestureKind: GestureAction]
+    public var overrides: GestureActionMap
+
+    private enum CodingKeys: String, CodingKey {
+        case id, bundleIdentifier, appName, isDisabledAll, overrides
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        bundleIdentifier = try container.decode(String.self, forKey: .bundleIdentifier)
+        appName = try container.decode(String.self, forKey: .appName)
+        isDisabledAll = try container.decode(Bool.self, forKey: .isDisabledAll)
+        overrides = try container.decodeGestureActionMap(forKey: .overrides)
+    }
 
     public init(
         id: UUID = UUID(),
         bundleIdentifier: String,
         appName: String,
         isDisabledAll: Bool = false,
-        overrides: [GestureKind: GestureAction] = [:]
+        overrides: GestureActionMap = [:]
     ) {
         self.id = id
         self.bundleIdentifier = bundleIdentifier
@@ -214,17 +255,28 @@ public struct GestureThresholds: Sendable, Codable, Equatable {
 /// 全局用户配置（可持久化至 UserDefaults）
 public struct MotiTouchConfig: Sendable, Codable, Equatable {
     public var isEnabled: Bool
-    public var actions: [GestureKind: GestureAction]
+    public var actions: GestureActionMap
     public var thresholds: GestureThresholds
     public var appRules: [AppGestureRule]
+
+    private enum CodingKeys: String, CodingKey {
+        case isEnabled, actions, thresholds, appRules
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        isEnabled = try container.decode(Bool.self, forKey: .isEnabled)
+        actions = try container.decodeGestureActionMap(forKey: .actions)
+        thresholds = try container.decode(GestureThresholds.self, forKey: .thresholds)
+        appRules = try container.decode([AppGestureRule].self, forKey: .appRules)
+    }
 
     public static let `default` = MotiTouchConfig(
         isEnabled: true,
         actions: [
             .threeFingerMerge: .keyCombo(.closeTab),
-            .threeFingerTap: .middleClick,
             .fourFingerTap: .none,
-            .threeFingerClick: .middleClick,
+            .fourFingerDoubleTap: .none,
             .fourFingerClick: .none
         ],
         thresholds: .default,
@@ -233,7 +285,7 @@ public struct MotiTouchConfig: Sendable, Codable, Equatable {
 
     public init(
         isEnabled: Bool,
-        actions: [GestureKind: GestureAction],
+        actions: GestureActionMap,
         thresholds: GestureThresholds,
         appRules: [AppGestureRule]
     ) {

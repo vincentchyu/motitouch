@@ -1,34 +1,6 @@
 import XCTest
 
 final class GestureStateMachineTests: XCTestCase {
-    func testThreeFingerTapSuccess() {
-        let machine = GestureStateMachine()
-
-        let down = TouchFrame(
-            timestamp: 10.0,
-            points: [
-                TouchPoint(id: 1, x: 0.3, y: 0.5, size: 1.0, phase: .touching),
-                TouchPoint(id: 2, x: 0.5, y: 0.5, size: 1.0, phase: .touching),
-                TouchPoint(id: 3, x: 0.7, y: 0.5, size: 1.0, phase: .touching)
-            ]
-        )
-        XCTAssertNil(machine.process(frame: down).triggeredGesture)
-
-        // 微小抖动 (< 0.03) 且持续时间 90ms (< 180ms)
-        let hold = TouchFrame(
-            timestamp: 10.09,
-            points: [
-                TouchPoint(id: 1, x: 0.305, y: 0.502, size: 1.0, phase: .touching),
-                TouchPoint(id: 2, x: 0.503, y: 0.501, size: 1.0, phase: .touching),
-                TouchPoint(id: 3, x: 0.695, y: 0.502, size: 1.0, phase: .touching)
-            ]
-        )
-        XCTAssertNil(machine.process(frame: hold).triggeredGesture)
-
-        let up = TouchFrame(timestamp: 10.10, points: [])
-        XCTAssertEqual(machine.process(frame: up).triggeredGesture, .threeFingerTap)
-    }
-
     func testFourFingerTapSuccess() {
         let machine = GestureStateMachine()
 
@@ -47,27 +19,41 @@ final class GestureStateMachineTests: XCTestCase {
         XCTAssertEqual(machine.process(frame: up).triggeredGesture, .fourFingerTap)
     }
 
+    func testThreeFingerQuickTapDoesNotTrigger() {
+        let machine = GestureStateMachine()
+
+        _ = machine.process(frame: TouchFrame(timestamp: 10.0, points: [
+            TouchPoint(id: 1, x: 0.3, y: 0.5, size: 1.0, phase: .touching),
+            TouchPoint(id: 2, x: 0.5, y: 0.5, size: 1.0, phase: .touching),
+            TouchPoint(id: 3, x: 0.7, y: 0.5, size: 1.0, phase: .touching)
+        ]))
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 10.06, points: [])).triggeredGesture)
+    }
+
     func testTapRejectedWhenDurationOrDisplacementExceedsLimit() {
         let machine = GestureStateMachine()
 
         // 耗时过长 (>= 180ms)
         _ = machine.process(frame: TouchFrame(timestamp: 1.0, points: [
-            TouchPoint(id: 1, x: 0.3, y: 0.5, size: 1.0, phase: .touching),
-            TouchPoint(id: 2, x: 0.5, y: 0.5, size: 1.0, phase: .touching),
-            TouchPoint(id: 3, x: 0.7, y: 0.5, size: 1.0, phase: .touching)
+            TouchPoint(id: 1, x: 0.25, y: 0.5, size: 1.0, phase: .touching),
+            TouchPoint(id: 2, x: 0.42, y: 0.55, size: 1.0, phase: .touching),
+            TouchPoint(id: 3, x: 0.58, y: 0.55, size: 1.0, phase: .touching),
+            TouchPoint(id: 4, x: 0.75, y: 0.5, size: 1.0, phase: .touching)
         ]))
         XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 1.25, points: [])).triggeredGesture)
 
         // 位移过大 (>= 0.03)
         _ = machine.process(frame: TouchFrame(timestamp: 2.0, points: [
-            TouchPoint(id: 1, x: 0.3, y: 0.5, size: 1.0, phase: .touching),
-            TouchPoint(id: 2, x: 0.5, y: 0.5, size: 1.0, phase: .touching),
-            TouchPoint(id: 3, x: 0.7, y: 0.5, size: 1.0, phase: .touching)
+            TouchPoint(id: 1, x: 0.25, y: 0.5, size: 1.0, phase: .touching),
+            TouchPoint(id: 2, x: 0.42, y: 0.55, size: 1.0, phase: .touching),
+            TouchPoint(id: 3, x: 0.58, y: 0.55, size: 1.0, phase: .touching),
+            TouchPoint(id: 4, x: 0.75, y: 0.5, size: 1.0, phase: .touching)
         ]))
         _ = machine.process(frame: TouchFrame(timestamp: 2.05, points: [
-            TouchPoint(id: 1, x: 0.35, y: 0.5, size: 1.0, phase: .touching),
-            TouchPoint(id: 2, x: 0.55, y: 0.5, size: 1.0, phase: .touching),
-            TouchPoint(id: 3, x: 0.75, y: 0.5, size: 1.0, phase: .touching)
+            TouchPoint(id: 1, x: 0.30, y: 0.5, size: 1.0, phase: .touching),
+            TouchPoint(id: 2, x: 0.47, y: 0.55, size: 1.0, phase: .touching),
+            TouchPoint(id: 3, x: 0.63, y: 0.55, size: 1.0, phase: .touching),
+            TouchPoint(id: 4, x: 0.80, y: 0.5, size: 1.0, phase: .touching)
         ]))
         XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 2.09, points: [])).triggeredGesture)
     }
@@ -118,7 +104,8 @@ final class GestureStateMachineTests: XCTestCase {
         _ = machine.process(frame: TouchFrame(timestamp: 40.0, points: [
             TouchPoint(id: 1, x: 0.3, y: 0.5, size: 1.0, phase: .touching),
             TouchPoint(id: 2, x: 0.5, y: 0.5, size: 1.0, phase: .touching),
-            TouchPoint(id: 3, x: 0.7, y: 0.5, size: 1.0, phase: .touching)
+            TouchPoint(id: 3, x: 0.7, y: 0.5, size: 1.0, phase: .touching),
+            TouchPoint(id: 4, x: 0.85, y: 0.5, size: 1.0, phase: .touching)
         ]))
         machine.markPhysicalClickConsumed()
 
@@ -134,13 +121,13 @@ final class GestureStateMachineTests: XCTestCase {
                 bundleIdentifier: "com.custom.app",
                 appName: "Custom",
                 isDisabledAll: false,
-                overrides: [.threeFingerTap: .keyCombo(.refreshPage)]
+                overrides: [.fourFingerTap: .keyCombo(.refreshPage)]
             )
         ]
 
-        XCTAssertEqual(config.resolvedAction(for: .threeFingerTap, frontmostBundleID: "com.apple.Safari"), .middleClick)
-        XCTAssertEqual(config.resolvedAction(for: .threeFingerTap, frontmostBundleID: "com.disabled.app"), .none)
-        XCTAssertEqual(config.resolvedAction(for: .threeFingerTap, frontmostBundleID: "com.custom.app"), .keyCombo(.refreshPage))
+        XCTAssertEqual(config.resolvedAction(for: .fourFingerTap, frontmostBundleID: "com.apple.Safari"), .none)
+        XCTAssertEqual(config.resolvedAction(for: .fourFingerTap, frontmostBundleID: "com.disabled.app"), .none)
+        XCTAssertEqual(config.resolvedAction(for: .fourFingerTap, frontmostBundleID: "com.custom.app"), .keyCombo(.refreshPage))
         XCTAssertEqual(config.resolvedAction(for: .threeFingerMerge, frontmostBundleID: "com.custom.app"), .keyCombo(.closeTab))
         XCTAssertEqual(KeyCombo.toggleFullScreen.keyCode, 3)
         XCTAssertEqual(KeyCombo.toggleFullScreen.displayString, "⌃⌘F")
@@ -218,43 +205,6 @@ final class GestureStateMachineTests: XCTestCase {
         XCTAssertEqual(result.triggeredGesture, .threeFingerMerge)
     }
 
-    func testSystemThreeFingerDragSignalLocksCycleAgainstMergeAndTap() {
-        let machine = GestureStateMachine()
-
-        // 三指刚触碰
-        _ = machine.process(frame: TouchFrame(timestamp: 80.0, points: [
-            TouchPoint(id: 1, x: 0.25, y: 0.50, size: 1.0, phase: .touching),
-            TouchPoint(id: 2, x: 0.50, y: 0.60, size: 1.0, phase: .touching),
-            TouchPoint(id: 3, x: 0.75, y: 0.50, size: 1.0, phase: .touching)
-        ]))
-
-        // EventTapInterceptor 放行系统三指拖拽合成点击并通知状态机锁定
-        machine.markSystemThreeFingerDragDetected()
-        XCTAssertTrue(machine.latestSnapshot.isThreeFingerDragging)
-
-        // 本周期内后续即使剧烈并拢或快速抬指，也绝不触发 merge 或 tap
-        let pinched = machine.process(frame: TouchFrame(timestamp: 80.06, points: [
-            TouchPoint(id: 1, x: 0.46, y: 0.52, size: 1.0, phase: .touching),
-            TouchPoint(id: 2, x: 0.50, y: 0.54, size: 1.0, phase: .touching),
-            TouchPoint(id: 3, x: 0.54, y: 0.52, size: 1.0, phase: .touching)
-        ]))
-        XCTAssertNil(pinched.triggeredGesture)
-        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 80.09, points: [])).triggeredGesture)
-
-        // 抬手归零后，下一触摸周期正常恢复合并识别
-        _ = machine.process(frame: TouchFrame(timestamp: 81.0, points: [
-            TouchPoint(id: 1, x: 0.25, y: 0.50, size: 1.0, phase: .touching),
-            TouchPoint(id: 2, x: 0.50, y: 0.60, size: 1.0, phase: .touching),
-            TouchPoint(id: 3, x: 0.75, y: 0.50, size: 1.0, phase: .touching)
-        ]))
-        let nextCycle = machine.process(frame: TouchFrame(timestamp: 81.08, points: [
-            TouchPoint(id: 1, x: 0.46, y: 0.52, size: 1.0, phase: .touching),
-            TouchPoint(id: 2, x: 0.50, y: 0.54, size: 1.0, phase: .touching),
-            TouchPoint(id: 3, x: 0.54, y: 0.52, size: 1.0, phase: .touching)
-        ]))
-        XCTAssertEqual(nextCycle.triggeredGesture, .threeFingerMerge)
-    }
-
     func testUpdateThresholdsAndResetClearsActiveCycle() {
         let machine = GestureStateMachine()
         var custom = GestureThresholds.default
@@ -262,9 +212,10 @@ final class GestureStateMachineTests: XCTestCase {
         machine.updateThresholds(custom)
 
         _ = machine.process(frame: TouchFrame(timestamp: 90.0, points: [
-            TouchPoint(id: 1, x: 0.3, y: 0.5, size: 1.0, phase: .touching),
-            TouchPoint(id: 2, x: 0.5, y: 0.5, size: 1.0, phase: .touching),
-            TouchPoint(id: 3, x: 0.7, y: 0.5, size: 1.0, phase: .touching)
+            TouchPoint(id: 1, x: 0.25, y: 0.5, size: 1.0, phase: .touching),
+            TouchPoint(id: 2, x: 0.42, y: 0.55, size: 1.0, phase: .touching),
+            TouchPoint(id: 3, x: 0.58, y: 0.55, size: 1.0, phase: .touching),
+            TouchPoint(id: 4, x: 0.75, y: 0.5, size: 1.0, phase: .touching)
         ]))
         // 因动态收紧为 50ms，80ms 后抬指不再触发 Tap
         XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 90.08, points: [])).triggeredGesture)

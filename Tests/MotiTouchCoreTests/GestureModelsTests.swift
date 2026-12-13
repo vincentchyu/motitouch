@@ -3,11 +3,63 @@ import XCTest
 final class GestureModelsTests: XCTestCase {
     func testGestureKindMetadataCoverage() {
         let ids = Set(GestureKind.allCases.map(\.id))
-        XCTAssertEqual(ids.count, 5)
+        XCTAssertEqual(ids.count, 4)
         for kind in GestureKind.allCases {
             XCTAssertFalse(kind.title.isEmpty)
             XCTAssertFalse(kind.subtitle.isEmpty)
         }
+        XCTAssertEqual(GestureKind.fourFingerTap.doubleTapCounterpart, .fourFingerDoubleTap)
+    }
+
+    func testDoubleTapGesturesAreDisabledByDefaultAndCanBeMapped() {
+        var config = MotiTouchConfig.default
+        XCTAssertEqual(config.actions[.fourFingerDoubleTap], GestureAction.none)
+
+        config.actions[.fourFingerDoubleTap] = .middleClick
+        XCTAssertEqual(config.resolvedAction(for: .fourFingerDoubleTap, frontmostBundleID: nil), .middleClick)
+    }
+
+    func testLegacyConfigWithRemovedThreeFingerGesturesStillDecodes() throws {
+        // 旧版本持久化的配置含已删除的三指轻触/双击/点按键，升级后必须忽略这些键而非整份配置作废
+        var legacy = MotiTouchConfig.default
+        legacy.actions[.fourFingerClick] = .keyCombo(.refreshPage)
+        var json = try XCTUnwrap(String(data: JSONEncoder().encode(legacy), encoding: .utf8))
+        let legacyEntries = """
+        "threeFingerTap",{"middleClick":{}},"threeFingerDoubleTap",{"none":{}},"threeFingerClick",{"middleClick":{}},
+        """
+        let actionsMarker = "\"actions\":["
+        let range = try XCTUnwrap(json.range(of: actionsMarker))
+        json.insert(contentsOf: legacyEntries, at: range.upperBound)
+
+        let decoded = try JSONDecoder().decode(MotiTouchConfig.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded, legacy)
+        XCTAssertEqual(decoded.resolvedAction(for: .fourFingerClick, frontmostBundleID: nil), .keyCombo(.refreshPage))
+    }
+
+    func testLegacyFullScreenKeyComboNormalizedAndAppRuleIgnoresRemovedGestures() throws {
+        var base = MotiTouchConfig.default
+        base.actions[.threeFingerMerge] = .keyCombo(.toggleFullScreen)
+        base.appRules = [
+            AppGestureRule(
+                bundleIdentifier: "com.example.app",
+                appName: "Example",
+                isDisabledAll: false,
+                overrides: [.fourFingerClick: .keyCombo(.toggleFullScreen)]
+            )
+        ]
+
+        var json = try XCTUnwrap(String(data: JSONEncoder().encode(base), encoding: .utf8))
+        let legacyRuleEntries = """
+        "threeFingerTap",{"middleClick":{}},"threeFingerClick",{"none":{}},
+        """
+        let overridesMarker = "\"overrides\":["
+        let range = try XCTUnwrap(json.range(of: overridesMarker))
+        json.insert(contentsOf: legacyRuleEntries, at: range.upperBound)
+
+        let decoded = try JSONDecoder().decode(MotiTouchConfig.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.actions[.threeFingerMerge], .toggleFullScreen)
+        XCTAssertEqual(decoded.resolvedAction(for: .fourFingerClick, frontmostBundleID: "com.example.app"), .toggleFullScreen)
+        XCTAssertEqual(decoded.appRules.first?.overrides.count, 1)
     }
 
     func testKeyModifiersAndAllKeyComboPresets() {
@@ -33,6 +85,10 @@ final class GestureModelsTests: XCTestCase {
 
         XCTAssertTrue(GestureAction.middleClick.isActive)
         XCTAssertEqual(GestureAction.middleClick.displayName, "鼠标中键点击")
+
+        let systemFullScreen = GestureAction.toggleFullScreen
+        XCTAssertTrue(systemFullScreen.isActive)
+        XCTAssertEqual(systemFullScreen.displayName, "进入 / 退出全屏")
 
         let fullScreen = GestureAction.keyCombo(.toggleFullScreen)
         XCTAssertTrue(fullScreen.isActive)
@@ -77,7 +133,7 @@ final class GestureModelsTests: XCTestCase {
                 bundleIdentifier: "com.override.app",
                 appName: "Override",
                 isDisabledAll: false,
-                overrides: [.fourFingerClick: .keyCombo(.toggleFullScreen)]
+                overrides: [.fourFingerClick: .toggleFullScreen]
             )
         ]
 
@@ -90,7 +146,7 @@ final class GestureModelsTests: XCTestCase {
         // 未在 overrides 中指定的四指轻触回落 .none
         XCTAssertEqual(decoded.resolvedAction(for: .fourFingerTap, frontmostBundleID: "com.override.app"), .none)
         // 指定覆盖项生效
-        XCTAssertEqual(decoded.resolvedAction(for: .fourFingerClick, frontmostBundleID: "com.override.app"), .keyCombo(.toggleFullScreen))
+        XCTAssertEqual(decoded.resolvedAction(for: .fourFingerClick, frontmostBundleID: "com.override.app"), .toggleFullScreen)
         // 全局关闭时所有手势均返回 .none
         var disabledConfig = decoded
         disabledConfig.isEnabled = false
@@ -106,7 +162,6 @@ final class GestureModelsTests: XCTestCase {
         XCTAssertTrue(TouchPhase.touching.isActiveContact)
 
         XCTAssertEqual(ActiveTouchSnapshot.empty.activeCount, 0)
-        XCTAssertEqual(ActiveTouchSnapshot.empty.averageDensity, 0, accuracy: 0.0001)
 
         let points = [
             TouchPoint(id: 1, x: 0.2, y: 0.5, size: 1.0, density: 1.50, phase: .touching),
@@ -115,6 +170,5 @@ final class GestureModelsTests: XCTestCase {
         ]
         let snapshot = ActiveTouchSnapshot(timestamp: 1.0, activePoints: points)
         XCTAssertEqual(snapshot.activeCount, 3)
-        XCTAssertEqual(snapshot.averageDensity, 1.60, accuracy: 0.0001)
     }
 }

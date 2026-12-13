@@ -36,16 +36,11 @@ public final class AppState {
 
     public var selectedSettingsTab: SettingsTab = .gestures
     public var isAccessibilityTrusted: Bool = false
-    public var isInputMonitoringGranted: Bool = false
     public var isLaunchAtLoginEnabled: Bool = false
     public var isFrameworkAvailable: Bool = false
     public var connectedDeviceCount: Int = 0
     public var isEventTapRunning: Bool = false
-    public var isHIDButtonMonitorRunning: Bool = false
-    public var hidOpenStatusHex: String = "0x00000000"
-    public var hidDeviceNames: [String] = []
     public var codeSigningStatus: CodeSigningStatus = .unknown
-    public var isSystemThreeFingerDragEnabled: Bool = false
     public var needsOnboardingPrompt: Bool = false
     public var lastTriggeredDescription: String = "暂无触发记录"
     public var lastClickDecisionDebug: String = "暂无点击判定记录"
@@ -99,7 +94,7 @@ public final class AppState {
         _ = manager.start()
         refreshSystemStatus()
 
-        if !isAccessibilityTrusted || (isSystemThreeFingerDragEnabled && !isHIDButtonMonitorRunning) {
+        if !isAccessibilityTrusted {
             selectedSettingsTab = .system
             needsOnboardingPrompt = true
             startPermissionPollingIfNeeded()
@@ -109,30 +104,20 @@ public final class AppState {
     /// 刷新权限、签名持久性、自启状态与硬件连接态
     public func refreshSystemStatus() {
         isAccessibilityTrusted = PermissionManager.isAccessibilityTrusted(prompt: false)
-        isInputMonitoringGranted = PermissionManager.isInputMonitoringGranted()
         isLaunchAtLoginEnabled = LaunchAtLoginService.isEnabled
         isFrameworkAvailable = deviceManager.isMultitouchFrameworkAvailable
         connectedDeviceCount = deviceManager.connectedDeviceCount
         codeSigningStatus = PermissionManager.currentCodeSigningStatus()
-        isSystemThreeFingerDragEnabled = PermissionManager.isSystemThreeFingerDragEnabled()
         isEventTapRunning = deviceManager.isEventTapRunning
-        isHIDButtonMonitorRunning = deviceManager.isHIDButtonMonitorRunning
-        hidOpenStatusHex = deviceManager.hidOpenStatusHex
-        hidDeviceNames = deviceManager.hidDeviceNames
 
         if isAccessibilityTrusted {
-            if !isEventTapRunning || (isInputMonitoringGranted && !isHIDButtonMonitorRunning) {
+            if !isEventTapRunning {
                 _ = deviceManager.refreshEventTap()
                 isEventTapRunning = deviceManager.isEventTapRunning
-                isHIDButtonMonitorRunning = deviceManager.isHIDButtonMonitorRunning
-                hidOpenStatusHex = deviceManager.hidOpenStatusHex
-                hidDeviceNames = deviceManager.hidDeviceNames
             }
-            if !isSystemThreeFingerDragEnabled || isHIDButtonMonitorRunning {
-                needsOnboardingPrompt = false
-                permissionPollingTask?.cancel()
-                permissionPollingTask = nil
-            }
+            needsOnboardingPrompt = false
+            permissionPollingTask?.cancel()
+            permissionPollingTask = nil
         }
     }
 
@@ -149,14 +134,7 @@ public final class AppState {
         startPermissionPollingIfNeeded()
     }
 
-    /// 触发输入监控权限引导（启用 IOHID 硬件物理按键检测）
-    public func requestInputMonitoringOnboarding() {
-        PermissionManager.requestInputMonitoring()
-        PermissionManager.openInputMonitoringSettings()
-        startPermissionPollingIfNeeded()
-    }
-
-    /// 重启 MotiTouch（用于授予「输入监控」权限后使 macOS TCC 立即放行 IOHIDManagerOpen）
+    /// 重启 MotiTouch
     public func relaunchApp() {
         let bundleURL = Bundle.main.bundleURL
         let configuration = NSWorkspace.OpenConfiguration()
@@ -174,12 +152,10 @@ public final class AppState {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled else { break }
-                let ax = PermissionManager.isAccessibilityTrusted(prompt: false)
-                let im = PermissionManager.isInputMonitoringGranted()
-                if ax != self.isAccessibilityTrusted || im != self.isInputMonitoringGranted {
+                if PermissionManager.isAccessibilityTrusted(prompt: false) != self.isAccessibilityTrusted {
                     self.refreshSystemStatus()
                 }
-                if self.isAccessibilityTrusted && (!self.isSystemThreeFingerDragEnabled || self.isHIDButtonMonitorRunning) {
+                if self.isAccessibilityTrusted {
                     break
                 }
             }

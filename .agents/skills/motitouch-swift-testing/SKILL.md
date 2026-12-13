@@ -1,6 +1,6 @@
 ---
 name: motitouch-swift-testing
-description: MotiTouch（macOS 15 / Swift 6 / Apple Silicon）专属 Swift 测试生态技能，覆盖无 TEST_HOST 纯逻辑单元测试、触控帧与震动裁决回归回放、macOS SwiftUI 离屏快照与审图验收（联动 apple-ui-verification）、xccov 代码覆盖率门禁及沙盒执行红线。
+description: MotiTouch（macOS 15 / Swift 6 / Apple Silicon）专属 Swift 测试生态技能，覆盖无 TEST_HOST 纯逻辑单元测试、触控帧与四指物理点按回归回放、macOS SwiftUI 离屏快照与审图验收（联动 apple-ui-verification）、xccov 代码覆盖率门禁及沙盒执行红线。
 ---
 
 # ⚡ MotiTouch Swift/macOS 测试生态专属技能 (`motitouch-swift-testing`)
@@ -14,7 +14,7 @@ description: MotiTouch（macOS 15 / Swift 6 / Apple Silicon）专属 Swift 测�
 | 层级 | 覆盖目标 | 工程位置 | 核心硬约束 |
 | :--- | :--- | :--- | :--- |
 | **Layer 1：纯值状态机单测** | `PalmRejectionFilter`、`GestureStateMachine`、`MotiTouchConfig` 规则与向后兼容解码 | `Tests/MotiTouchCoreTests/` | **零 AppKit 依赖、零 `TEST_HOST`、零硬件、零权限弹窗**；单套运行耗时须 `< 0.5s` |
-| **Layer 2：事件/触控真机回归闭环** | `EventTapInterceptor`（22ms 震动裁决、0ms 并发 `leftMouseUp` 竞态、拖拽放行）、`IOHIDButtonMonitor`、`ActionDispatcher` 演练模式 | 触控雷达「演练模式」日志 + `MotiTouchCoreTests` 抽象回放 | 利用雷达页内置 `dryRunInSelfApp` 安全采样毫秒级时序日志；每修复一例实机竞态 Bug，必须沉淀对应的确定性回放测试 |
+| **Layer 2：事件/触控真机回归闭环** | `EventTapInterceptor` + `ClickEventSequencer`（四指即时拦截、吞噬配对、120ms 防抖）、`TapSequenceRecognizer`、`ActionDispatcher` 演练模式与 AX 全屏 | 触控雷达「演练模式」日志 + `MotiTouchCoreTests` 抽象回放 | 利用雷达页内置 `dryRunInSelfApp` 安全采样毫秒级时序日志；每修复一例实机竞态 Bug，必须沉淀对应的确定性回放测试 |
 | **Layer 3：macOS SwiftUI 视觉验收** | `SettingsView` 5 大面板与 `MenuBarExtra` 布局截断、浅/深色、文本溢出检查 | 联动全局技能 `apple-ui-verification` | 交互控件统一收口于 `MotiAccessibilityID`；修改 SwiftUI 视图后通过离屏快照渲染并用 `read_file` 亲眼审图确认 |
 
 ---
@@ -113,18 +113,17 @@ func testLegacyThresholdsJSONDecodesWithDefaults() throws {
 需要验收 `SettingsView` 面板布局时，使用 `NSHostingView` 挂载对应子视图并以 `cacheDisplay(in:to:)` 导出 PNG 至 `.derivedData/ui_snapshots/`，随后用 `read_file` 亲眼核查：
 - 左侧 `NavigationSplitView` 边栏文字与图标是否截断；
 - 「触控雷达」演练模式横幅与底部 10 条滚动日志区是否挤压画布；
-- 「手势映射」下拉菜单最长项（如 `进入 / 退出全屏 (⌃⌘F)`）是否完整显示无省略号。
+- 「手势映射」下拉菜单最长项（如 `进入 / 退出全屏`）是否完整显示无省略号。
 
 ---
 
 ## 5. 实机日志防回归闭环 SOP
 
 1. 在「触控雷达」页开启**演练模式**测试边界手势（避免误关窗口），或切到外部应用测试后切回「触控雷达」点击「复制诊断日志」。
-2. 根据日志关键字段定位时序或物理特征：
-   - `wait` / `delay`：事件到达与 `stage=1` 震动回馈时差（典型值 `0~10ms`）；
-   - `dens`：指尖电容密度（拖拽/轻放约 `1.1~1.49`，重按约 `1.58~1.78`）；
-   - `disp`：归一化指尖最大位移；
-   - `hidBtn` / `stage`：IOKit HID 开关与 Force Touch 震动阶段。
+2. 根据日志关键字段定位时序或手势状态：
+   - `拦截 4指物理按压 [fingers=...]`：四指点按被吞噬时的活跃手指数；
+   - `[模拟执行]`：演练模式下实际命中的动作结果，用于验证不会误发真实鼠键或误关设置窗口；
+   - `唤醒恢复 [eventTap=... bridge=...]`：休眠唤醒或热插拔重建后桥接与事件拦截的就绪状态。
 3. 修复逻辑后：
    - 在 `MotiTouchCoreTests` 补全对应回归用例；
    - 运行 `make test` 与 `make coverage` 确认无回归；

@@ -68,18 +68,6 @@ public final class MultiDeviceGestureEngine: @unchecked Sendable {
         machine.markPhysicalClickConsumed()
     }
 
-    /// 标记主设备已进入系统三指拖拽态，并返回最新主设备快照
-    @discardableResult
-    public func markSystemThreeFingerDragDetected() -> ActiveTouchSnapshot {
-        guard let primary = primaryDeviceID, let machine = machines[primary] else {
-            return publishedSnapshot
-        }
-        machine.markSystemThreeFingerDragDetected()
-        let updated = machine.latestSnapshot
-        latestSnapshots[primary] = updated
-        return updated
-    }
-
     /// 重置全部设备状态（休眠唤醒或热插拔重建时调用）
     public func reset() {
         machines.removeAll(keepingCapacity: false)

@@ -10,10 +10,6 @@ public final class MultitouchHotplugMonitor: @unchecked Sendable {
     private let onChange: @Sendable () -> Void
     private let stateLock = OSAllocatedUnfairLock(initialState: InternalState())
 
-    private struct SendableBox<T>: @unchecked Sendable {
-        let value: T
-    }
-
     private struct InternalState: @unchecked Sendable {
         var notificationPort: IONotificationPortRef?
         var addedIterator: io_iterator_t = 0

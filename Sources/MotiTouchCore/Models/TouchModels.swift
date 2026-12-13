@@ -63,28 +63,13 @@ public struct TouchFrame: Sendable, Equatable {
 public struct ActiveTouchSnapshot: Sendable, Equatable {
     public let timestamp: Double
     public let activePoints: [TouchPoint]
-    public let isThreeFingerDragging: Bool
-    public let maxFingerDisplacement: Double
 
     public var activeCount: Int { activePoints.count }
 
-    /// 当前所有活跃触点的平均电容密度（用于区分轻触与用力按压）
-    public var averageDensity: Double {
-        guard !activePoints.isEmpty else { return 0 }
-        return activePoints.reduce(0.0) { $0 + $1.density } / Double(activePoints.count)
-    }
-
     public static let empty = ActiveTouchSnapshot(timestamp: 0, activePoints: [])
 
-    public init(
-        timestamp: Double,
-        activePoints: [TouchPoint],
-        isThreeFingerDragging: Bool = false,
-        maxFingerDisplacement: Double = 0
-    ) {
+    public init(timestamp: Double, activePoints: [TouchPoint]) {
         self.timestamp = timestamp
         self.activePoints = activePoints
-        self.isThreeFingerDragging = isThreeFingerDragging
-        self.maxFingerDisplacement = maxFingerDisplacement
     }
 }

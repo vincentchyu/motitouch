@@ -79,22 +79,22 @@ final class MultiDeviceGestureEngineTests: XCTestCase {
             points: [
                 TouchPoint(id: 1, x: 0.30, y: 0.50, size: 1.0, phase: .touching),
                 TouchPoint(id: 2, x: 0.50, y: 0.50, size: 1.0, phase: .touching),
-                TouchPoint(id: 3, x: 0.70, y: 0.50, size: 1.0, phase: .touching)
+                TouchPoint(id: 3, x: 0.70, y: 0.50, size: 1.0, phase: .touching),
+                TouchPoint(id: 4, x: 0.85, y: 0.50, size: 1.0, phase: .touching)
             ]
         ))
 
         engine.markPhysicalClickConsumed()
 
-        // 80ms 后抬指，因已被物理点按消费，不得再触发三指轻触
+        // 80ms 后抬指，因已被物理点按消费，不得再触发四指轻触
         let release = engine.process(deviceID: deviceA, frame: TouchFrame(timestamp: 3.08, points: []))
         XCTAssertNil(release.triggeredGesture)
     }
 
-    func testMarkSystemThreeFingerDragDetectedUpdatesPrimarySnapshotAndResetClearsAll() {
+    func testResetClearsAllDevicesAndPublishedSnapshot() {
         let engine = MultiDeviceGestureEngine()
 
-        // 无主设备时返回空快照
-        XCTAssertEqual(engine.markSystemThreeFingerDragDetected(), .empty)
+        // 无主设备时标记消费不应崩溃
         engine.markPhysicalClickConsumed()
 
         _ = engine.process(deviceID: deviceA, frame: TouchFrame(
@@ -105,10 +105,7 @@ final class MultiDeviceGestureEngineTests: XCTestCase {
                 TouchPoint(id: 3, x: 0.80, y: 0.50, size: 1.0, phase: .touching)
             ]
         ))
-
-        let dragSnapshot = engine.markSystemThreeFingerDragDetected()
-        XCTAssertTrue(dragSnapshot.isThreeFingerDragging)
-        XCTAssertTrue(engine.publishedSnapshot.isThreeFingerDragging)
+        XCTAssertEqual(engine.publishedSnapshot.activeCount, 3)
 
         engine.reset()
         XCTAssertEqual(engine.publishedSnapshot, .empty)
@@ -131,7 +128,8 @@ final class MultiDeviceGestureEngineTests: XCTestCase {
             points: [
                 TouchPoint(id: 1, x: 0.30, y: 0.50, size: 1.0, phase: .touching),
                 TouchPoint(id: 2, x: 0.50, y: 0.50, size: 1.0, phase: .touching),
-                TouchPoint(id: 3, x: 0.70, y: 0.50, size: 1.0, phase: .touching)
+                TouchPoint(id: 3, x: 0.70, y: 0.50, size: 1.0, phase: .touching),
+                TouchPoint(id: 4, x: 0.85, y: 0.50, size: 1.0, phase: .touching)
             ]
         ))
         XCTAssertNil(engine.process(deviceID: deviceA, frame: TouchFrame(timestamp: 5.18, points: [])).triggeredGesture)
@@ -142,7 +140,8 @@ final class MultiDeviceGestureEngineTests: XCTestCase {
             points: [
                 TouchPoint(id: 1, x: 0.30, y: 0.50, size: 1.0, phase: .touching),
                 TouchPoint(id: 2, x: 0.50, y: 0.50, size: 1.0, phase: .touching),
-                TouchPoint(id: 3, x: 0.70, y: 0.50, size: 1.0, phase: .touching)
+                TouchPoint(id: 3, x: 0.70, y: 0.50, size: 1.0, phase: .touching),
+                TouchPoint(id: 4, x: 0.85, y: 0.50, size: 1.0, phase: .touching)
             ]
         ))
         XCTAssertNil(engine.process(deviceID: deviceB, frame: TouchFrame(timestamp: 5.38, points: [])).triggeredGesture)
@@ -152,9 +151,10 @@ final class MultiDeviceGestureEngineTests: XCTestCase {
             points: [
                 TouchPoint(id: 1, x: 0.30, y: 0.50, size: 1.0, phase: .touching),
                 TouchPoint(id: 2, x: 0.50, y: 0.50, size: 1.0, phase: .touching),
-                TouchPoint(id: 3, x: 0.70, y: 0.50, size: 1.0, phase: .touching)
+                TouchPoint(id: 3, x: 0.70, y: 0.50, size: 1.0, phase: .touching),
+                TouchPoint(id: 4, x: 0.85, y: 0.50, size: 1.0, phase: .touching)
             ]
         ))
-        XCTAssertEqual(engine.process(deviceID: deviceB, frame: TouchFrame(timestamp: 5.53, points: [])).triggeredGesture, .threeFingerTap)
+        XCTAssertEqual(engine.process(deviceID: deviceB, frame: TouchFrame(timestamp: 5.53, points: [])).triggeredGesture, .fourFingerTap)
     }
 }

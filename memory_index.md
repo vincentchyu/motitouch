@@ -1,5 +1,23 @@
 # 记忆索引
 
+## 2026-12-13
+
+- **日期**: 2026-12-13
+    - **聚合摘要**: 完成去掉三指手势收尾瘦身（合并 `PhysicalClickArbiter` 进 `ClickEventSequencer`、防抖期消费标记修复、清理 `ActiveTouchSnapshot` 热路径字段与重复 `SendableBox`、唤醒解除主线程阻塞、补全 4 指防误触及旧配置单测）与 `ActionDispatcher` 窗口全屏 AX 精修（`pid_t` 缓存、`fullScreenQueue` 隔离、`0.2s` 全超时、Subrole 校验与三态回退边界）。
+    - **特性清单**: [feature_manifest.md](./memory/2026-12-13/feature_manifest.md)
+
+## 2026-12-12
+
+- **日期**: 2026-12-12
+    - **聚合摘要**: 彻底移除三指轻触/三指双击/三指点按及其暂扣、22ms 震动裁决、IOHID 监听、输入监控权限与系统三指拖拽探测（净减约 1100 行），仅保留三指合并与四指手势；旧配置解码忽略已删键；唤醒后输入失效另行排查。
+    - **上下文**: [conversation_context.md](./memory/2026-12-12/conversation_context.md)
+
+## 2026-12-11
+
+- **日期**: 2026-12-11
+    - **聚合摘要**: 修复休眠唤醒监听生命周期与三指点按重复派发，并加入三/四指快速双击手势。
+    - **特性清单**: [feature_manifest.md](./memory/2026-12-11/feature_manifest.md)
+
 ## 2026-12-09
 
 - **日期**: 2026-12-09
