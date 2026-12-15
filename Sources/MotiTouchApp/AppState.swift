@@ -45,6 +45,9 @@ public final class AppState {
     public var lastTriggeredDescription: String = "暂无触发记录"
     public var lastClickDecisionDebug: String = "暂无点击判定记录"
     public var clickDecisionLogs: [String] = []
+    public var diagnosticLogFilePath: String {
+        DiagnosticLogStore.shared.logFileURL.path
+    }
 
     private let configStore: ConfigStore
     private let actionDispatcher: ActionDispatcher
@@ -63,14 +66,22 @@ public final class AppState {
         self.deviceManager = manager
 
         manager.applyConfig(loaded)
+        self.clickDecisionLogs = DiagnosticLogStore.shared.recentLines()
+        DiagnosticLogStore.shared.setLineHandler { [weak self] line in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.appendClickDecisionLog(line)
+            }
+        }
+        DiagnosticLogStore.shared.info(
+            "App",
+            "启动 path=\(Bundle.main.bundlePath) version=\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")"
+        )
         manager.setGestureEventHandler { [weak self] gesture, action, isSimulated in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if isSimulated {
                     self.lastTriggeredDescription = "[模拟演练] \(gesture.title) → \(action.displayName)"
-                    let timeText = Self.logTimeFormatter.string(from: Date())
-                    let line = "[\(timeText)] [模拟执行] \(gesture.title) → \(action.displayName)（已屏蔽发送，防关闭当前窗口）"
-                    self.appendClickDecisionLog(line)
                 } else {
                     self.lastTriggeredDescription = "\(gesture.title) → \(action.displayName)"
                 }
@@ -80,9 +91,7 @@ public final class AppState {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let timeText = Self.logTimeFormatter.string(from: Date())
-                let line = "[\(timeText)] \(message)"
-                self.lastClickDecisionDebug = line
-                self.appendClickDecisionLog(line)
+                self.lastClickDecisionDebug = "[\(timeText)] \(message)"
             }
         }
         manager.setDevicesChangedHandler { [weak self] in
@@ -175,14 +184,25 @@ public final class AppState {
     }
 
     public func clearClickDecisionLogs() {
+        DiagnosticLogStore.shared.clearMemoryLogs()
         clickDecisionLogs.removeAll()
         lastClickDecisionDebug = "暂无点击判定记录"
     }
 
+    /// 在 Finder 中定位持久化诊断日志文件
+    public func revealDiagnosticLogFile() {
+        let url = DiagnosticLogStore.shared.logFileURL
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            NSWorkspace.shared.open(DiagnosticLogStore.shared.logDirectoryURL)
+        }
+    }
+
     private func appendClickDecisionLog(_ line: String) {
         clickDecisionLogs.insert(line, at: 0)
-        if clickDecisionLogs.count > 10 {
-            clickDecisionLogs.removeLast(clickDecisionLogs.count - 10)
+        if clickDecisionLogs.count > 100 {
+            clickDecisionLogs.removeLast(clickDecisionLogs.count - 100)
         }
     }
 
@@ -199,5 +219,16 @@ public final class AppState {
         config.appRules.append(
             AppGestureRule(bundleIdentifier: trimmed, appName: appName.isEmpty ? trimmed : appName)
         )
+    }
+
+    /// 按规则 ID 安全更新禁用开关（避免 SwiftUI 列表删除动画期间下标绑定越界）
+    public func setAppRuleDisabledAll(id: UUID, isDisabledAll: Bool) {
+        guard let index = config.appRules.firstIndex(where: { $0.id == id }) else { return }
+        config.appRules[index].isDisabledAll = isDisabledAll
+    }
+
+    /// 按规则 ID 安全删除应用规则
+    public func removeAppRule(id: UUID) {
+        config.appRules.removeAll { $0.id == id }
     }
 }

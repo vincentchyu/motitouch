@@ -144,9 +144,9 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
             guard let self else { return }
             self.handleBridgeFrame(deviceID: deviceID, timestamp: timestamp, touchesPtr: touchesPtr, count: count)
         }
-        clickDecisionDebugHandler?(
-            "监听启动 [hotplug=\(hotplugStarted ? 1 : 0) eventTap=\(eventTapStarted ? 1 : 0) bridge=\(bridgeStarted ? 1 : 0)]"
-        )
+        let startMessage = "监听启动 [hotplug=\(hotplugStarted ? 1 : 0) eventTap=\(eventTapStarted ? 1 : 0) bridge=\(bridgeStarted ? 1 : 0) devices=\(connectedDeviceCount)]"
+        DiagnosticLogStore.shared.info("DeviceManager", startMessage)
+        clickDecisionDebugHandler?(startMessage)
         return bridgeStarted
     }
 
@@ -272,9 +272,9 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             guard self.reloadGeneration.withLock({ $0 == generation }) else { return }
-            self.clickDecisionDebugHandler?(
-                "唤醒恢复 [eventTap=\(eventTapStarted ? 1 : 0) bridge=\(bridgeStarted ? 1 : 0)]"
-            )
+            let wakeMessage = "唤醒恢复 [eventTap=\(eventTapStarted ? 1 : 0) bridge=\(bridgeStarted ? 1 : 0) devices=\(self.connectedDeviceCount)]"
+            DiagnosticLogStore.shared.info("DeviceManager", wakeMessage)
+            self.clickDecisionDebugHandler?(wakeMessage)
             self.devicesChangedHandler?()
         }
     }

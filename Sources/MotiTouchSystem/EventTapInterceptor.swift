@@ -76,6 +76,7 @@ public final class EventTapInterceptor: @unchecked Sendable {
             },
             userInfo: userInfo
         ) else {
+            DiagnosticLogStore.shared.error("EventTap", "CGEvent.tapCreate 失败（通常因缺少辅助功能权限）")
             return false
         }
 
@@ -229,6 +230,7 @@ public final class EventTapInterceptor: @unchecked Sendable {
     }
 
     private func emitDebug(_ message: String) {
+        DiagnosticLogStore.shared.info("EventTap", message)
         onClickDecisionDebug?(message)
     }
 }

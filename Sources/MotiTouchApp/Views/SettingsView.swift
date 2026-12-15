@@ -288,7 +288,7 @@ private struct AppRulesTabView: View {
                     Text("尚未配置任何应用专属规则，所有应用统一使用全局手势配置。")
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach($appState.config.appRules) { $rule in
+                    ForEach(appState.config.appRules) { rule in
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(rule.appName)
@@ -297,10 +297,20 @@ private struct AppRulesTabView: View {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Toggle("全部禁用", isOn: $rule.isDisabledAll)
-                                .toggleStyle(.switch)
+                            Toggle(
+                                "全部禁用",
+                                isOn: Binding(
+                                    get: {
+                                        appState.config.appRules.first(where: { $0.id == rule.id })?.isDisabledAll ?? false
+                                    },
+                                    set: { newValue in
+                                        appState.setAppRuleDisabledAll(id: rule.id, isDisabledAll: newValue)
+                                    }
+                                )
+                            )
+                            .toggleStyle(.switch)
                             Button(role: .destructive) {
-                                appState.config.appRules.removeAll { $0.id == rule.id }
+                                appState.removeAppRule(id: rule.id)
                             } label: {
                                 Image(systemName: "trash")
                             }
@@ -385,10 +395,15 @@ private struct TouchRadarTabView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("最近演练与点击判定日志（最多 10 条）")
+                    Text("运行与演练排查日志（最近 100 条 · 持久化至本地）")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
+                    Button("定位日志文件") {
+                        appState.revealDiagnosticLogFile()
+                    }
+                    .controlSize(.small)
+                    .help(appState.diagnosticLogFilePath)
                     Button("清空日志") {
                         appState.clearClickDecisionLogs()
                     }
@@ -403,7 +418,7 @@ private struct TouchRadarTabView: View {
 
                 GroupBox {
                     if appState.clickDecisionLogs.isEmpty {
-                        Text("暂无演练或点击记录；可在当前窗口直接测试三指合并与四指轻触、双击、点按，仅打印模拟结果不会关闭窗口。")
+                        Text("暂无运行或演练记录；无论在当前窗口测试，还是切到其他应用实际触发手势，均会记录到此处及 \(appState.diagnosticLogFilePath)。")
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -419,7 +434,7 @@ private struct TouchRadarTabView: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .frame(maxHeight: 115)
+                        .frame(maxHeight: 130)
                     }
                 }
             }
