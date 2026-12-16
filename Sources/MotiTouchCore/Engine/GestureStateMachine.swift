@@ -11,8 +11,18 @@ public struct StateMachineStepResult: Sendable, Equatable {
     }
 }
 
-/// 纯值确定性手势状态机（负责三指合并与四指轻触判定，并与物理点按互斥）
+/// 纯值确定性手势状态机（负责三指合并、单指锚定左右轻触与四指轻触判定，并与物理点按互斥）
 public final class GestureStateMachine: @unchecked Sendable {
+    private struct TipTapCandidate {
+        let tapperID: Int32
+        let startTime: Double
+        let tapperStartPoint: TouchPoint
+        let anchorStartPoint: TouchPoint
+        var maxTapperDisplacement: Double
+        var maxAnchorDisplacement: Double
+        let direction: GestureKind
+    }
+
     private var thresholds: GestureThresholds
     private let filter = PalmRejectionFilter()
 
@@ -26,6 +36,15 @@ public final class GestureStateMachine: @unchecked Sendable {
     private var isThreeFingerDragging: Bool = false
     private var hasTriggeredMerge: Bool = false
     private var wasPhysicalClickConsumed: Bool = false
+
+    private var tipTapAnchorID: Int32?
+    private var tipTapAnchorSoloStartTime: Double?
+    private var tipTapAnchorSoloReference: TouchPoint?
+    private var tipTapCandidate: TipTapCandidate?
+    private var disqualifiedTapperID: Int32?
+    private var hasTriggeredTipTapInCycle: Bool = false
+    private var isTipTapChainArmed: Bool = false
+    private var isTipTapLockedOutInCycle: Bool = false
 
     public private(set) var latestSnapshot: ActiveTouchSnapshot = .empty
 
@@ -45,15 +64,7 @@ public final class GestureStateMachine: @unchecked Sendable {
 
     /// 强制重置状态机（设备休眠唤醒或断开重连时调用）
     public func reset() {
-        cycleStartTime = nil
-        maxFingersInCycle = 0
-        initialPoints.removeAll(keepingCapacity: true)
-        maxDisplacementByID.removeAll(keepingCapacity: true)
-        mergeStartRadius = nil
-        mergeStartCentroid = nil
-        isThreeFingerDragging = false
-        hasTriggeredMerge = false
-        wasPhysicalClickConsumed = false
+        resetCycleStateOnly()
         latestSnapshot = .empty
     }
 
@@ -136,6 +147,11 @@ public final class GestureStateMachine: @unchecked Sendable {
             mergeStartCentroid = nil
         }
 
+        // 单指锚定左右轻触（TipTap）判定
+        if let tipTapTriggered = evaluateTipTap(activePoints: activePoints, timestamp: frame.timestamp) {
+            triggered = tipTapTriggered
+        }
+
         let snapshot = ActiveTouchSnapshot(
             timestamp: frame.timestamp,
             activePoints: activePoints
@@ -144,9 +160,148 @@ public final class GestureStateMachine: @unchecked Sendable {
         return StateMachineStepResult(triggeredGesture: triggered, snapshot: snapshot)
     }
 
+    private func evaluateTipTap(activePoints: [TouchPoint], timestamp: Double) -> GestureKind? {
+        let count = activePoints.count
+        if count >= 3 {
+            tipTapCandidate = nil
+            disqualifiedTapperID = nil
+            isTipTapLockedOutInCycle = true
+            return nil
+        }
+
+        if count == 1, let onlyPoint = activePoints.first {
+            disqualifiedTapperID = nil
+            if let candidate = tipTapCandidate {
+                tipTapCandidate = nil
+                if onlyPoint.id == tipTapAnchorID {
+                    let duration = timestamp - candidate.startTime
+                    let finalAnchorShift = max(
+                        candidate.maxAnchorDisplacement,
+                        candidate.anchorStartPoint.distance(to: onlyPoint)
+                    )
+                    if !isTipTapLockedOutInCycle,
+                       !wasPhysicalClickConsumed,
+                       duration >= 0,
+                       duration < thresholds.tipTapMaxDuration,
+                       candidate.maxTapperDisplacement < thresholds.tipTapMaxTapperDisplacement,
+                       finalAnchorShift < thresholds.tipTapMaxAnchorShift {
+                        hasTriggeredTipTapInCycle = true
+                        isTipTapChainArmed = true
+                        return candidate.direction
+                    }
+                    return nil
+                } else {
+                    // 锚点抬起、留下伴随指：以剩余手指重新建立锚点
+                    tipTapAnchorID = onlyPoint.id
+                    tipTapAnchorSoloStartTime = timestamp
+                    tipTapAnchorSoloReference = onlyPoint
+                    hasTriggeredTipTapInCycle = false
+                    isTipTapChainArmed = false
+                    return nil
+                }
+            }
+
+            if tipTapAnchorID != onlyPoint.id {
+                tipTapAnchorID = onlyPoint.id
+                tipTapAnchorSoloStartTime = timestamp
+                tipTapAnchorSoloReference = onlyPoint
+                isTipTapChainArmed = false
+            } else if let ref = tipTapAnchorSoloReference,
+                      ref.distance(to: onlyPoint) > thresholds.tipTapAnchorSettleDrift {
+                // 单指移动超过停稳漂移阈值，视为正在滑动光标，重置停稳计时并解除连击免检
+                tipTapAnchorSoloStartTime = timestamp
+                tipTapAnchorSoloReference = onlyPoint
+                isTipTapChainArmed = false
+            }
+            return nil
+        }
+
+        // count == 2
+        if isTipTapLockedOutInCycle || wasPhysicalClickConsumed {
+            tipTapCandidate = nil
+            return nil
+        }
+
+        if var candidate = tipTapCandidate {
+            guard let anchorID = tipTapAnchorID,
+                  let anchorPoint = activePoints.first(where: { $0.id == anchorID }),
+                  let tapperPoint = activePoints.first(where: { $0.id == candidate.tapperID }) else {
+                tipTapCandidate = nil
+                return nil
+            }
+
+            candidate.maxTapperDisplacement = max(
+                candidate.maxTapperDisplacement,
+                candidate.tapperStartPoint.distance(to: tapperPoint)
+            )
+            candidate.maxAnchorDisplacement = max(
+                candidate.maxAnchorDisplacement,
+                candidate.anchorStartPoint.distance(to: anchorPoint)
+            )
+
+            if candidate.maxAnchorDisplacement >= thresholds.tipTapMaxAnchorShift {
+                tipTapCandidate = nil
+                disqualifiedTapperID = tapperPoint.id
+                // 仅在尚未确认进入连续 TipTap 周期时锁定周期；已连续触发后只放弃当次并解除连击免检
+                if !isTipTapChainArmed {
+                    isTipTapLockedOutInCycle = true
+                }
+                isTipTapChainArmed = false
+                return nil
+            }
+
+            if candidate.maxTapperDisplacement >= thresholds.tipTapMaxTapperDisplacement
+                || (timestamp - candidate.startTime) >= thresholds.tipTapMaxDuration {
+                tipTapCandidate = nil
+                disqualifiedTapperID = tapperPoint.id
+                return nil
+            }
+
+            tipTapCandidate = candidate
+            return nil
+        }
+
+        guard let anchorID = tipTapAnchorID,
+              let anchorPoint = activePoints.first(where: { $0.id == anchorID }),
+              let tapperPoint = activePoints.first(where: { $0.id != anchorID }) else {
+            return nil
+        }
+
+        if disqualifiedTapperID == tapperPoint.id {
+            return nil
+        }
+
+        let soloHold = timestamp - (tipTapAnchorSoloStartTime ?? timestamp)
+        if !isTipTapChainArmed && soloHold < thresholds.tipTapAnchorMinHold {
+            // 两指几乎同时或间隔过短先后落下：锁定本周期，防后续帧误把普通双指操作当作 TipTap
+            isTipTapLockedOutInCycle = true
+            return nil
+        }
+
+        let dx = tapperPoint.x - anchorPoint.x
+        let dy = abs(tapperPoint.y - anchorPoint.y)
+        guard abs(dx) >= thresholds.tipTapMinHorizontalGap,
+              anchorPoint.y >= thresholds.tipTapAnchorMinY,
+              dy <= thresholds.tipTapMaxVerticalOffset else {
+            disqualifiedTapperID = tapperPoint.id
+            return nil
+        }
+
+        tipTapCandidate = TipTapCandidate(
+            tapperID: tapperPoint.id,
+            startTime: timestamp,
+            tapperStartPoint: tapperPoint,
+            anchorStartPoint: anchorPoint,
+            maxTapperDisplacement: 0,
+            maxAnchorDisplacement: 0,
+            direction: dx < 0 ? .tipTapLeft : .tipTapRight
+        )
+        return nil
+    }
+
     private func evaluateTapOnRelease(releaseTimestamp: Double) -> GestureKind? {
         guard let startTime = cycleStartTime else { return nil }
-        guard !hasTriggeredMerge, !wasPhysicalClickConsumed, !isThreeFingerDragging else { return nil }
+        guard !hasTriggeredMerge, !hasTriggeredTipTapInCycle, !wasPhysicalClickConsumed, !isThreeFingerDragging else { return nil }
 
         let duration = releaseTimestamp - startTime
         guard duration >= 0, duration < thresholds.tapMaxDuration else {
@@ -176,6 +331,14 @@ public final class GestureStateMachine: @unchecked Sendable {
         isThreeFingerDragging = false
         hasTriggeredMerge = false
         wasPhysicalClickConsumed = false
+        tipTapAnchorID = nil
+        tipTapAnchorSoloStartTime = nil
+        tipTapAnchorSoloReference = nil
+        tipTapCandidate = nil
+        disqualifiedTapperID = nil
+        hasTriggeredTipTapInCycle = false
+        isTipTapChainArmed = false
+        isTipTapLockedOutInCycle = false
     }
 
     /// 计算多指质心与平均扩散半径 R = (1/N) * sum ||p_i - p_bar||

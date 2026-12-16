@@ -3,6 +3,8 @@ import Foundation
 /// 核心触控手势（三指轻触/双击/点按已移除，旧配置中的对应键在解码时被忽略）
 public enum GestureKind: String, CaseIterable, Identifiable, Sendable, Codable {
     case threeFingerMerge
+    case tipTapLeft
+    case tipTapRight
     case fourFingerTap
     case fourFingerDoubleTap
     case fourFingerClick
@@ -13,6 +15,8 @@ public enum GestureKind: String, CaseIterable, Identifiable, Sendable, Codable {
     public var title: String {
         switch self {
         case .threeFingerMerge: return "三指合并（平行合拢）"
+        case .tipTapLeft: return "单指锚定 + 左侧轻触（食指）"
+        case .tipTapRight: return "单指锚定 + 右侧轻触（无名指）"
         case .fourFingerTap: return "四指轻触（Tap）"
         case .fourFingerDoubleTap: return "四指快速轻触两次"
         case .fourFingerClick: return "四指点按（物理按压）"
@@ -23,6 +27,8 @@ public enum GestureKind: String, CaseIterable, Identifiable, Sendable, Codable {
     public var subtitle: String {
         switch self {
         case .threeFingerMerge: return "食指、中指、无名指平行向内收拢，无需拇指对捏"
+        case .tipTapLeft: return "中指停留触控板，左侧食指轻触后抬起；不抬中指可连续触发"
+        case .tipTapRight: return "中指停留触控板，右侧无名指轻触后抬起；不抬中指可连续触发"
         case .fourFingerTap: return "四指轻碰触控板后快速抬起（<180ms）"
         case .fourFingerDoubleTap: return "两次四指轻触，间隔不超过 350ms；启用后单击会等待判定"
         case .fourFingerClick: return "四指同时物理按下触控板并吞掉原左键点击"
@@ -105,6 +111,8 @@ public struct KeyCombo: Sendable, Codable, Equatable, Hashable {
     public static let refreshPage = KeyCombo(keyCode: 15, keyLabel: "R", modifiers: [.command])
     public static let prevTab = KeyCombo(keyCode: 33, keyLabel: "[", modifiers: [.command, .shift])
     public static let nextTab = KeyCombo(keyCode: 30, keyLabel: "]", modifiers: [.command, .shift])
+    public static let navigateBack = KeyCombo(keyCode: 33, keyLabel: "[", modifiers: [.command])
+    public static let navigateForward = KeyCombo(keyCode: 30, keyLabel: "]", modifiers: [.command])
     public static let toggleFullScreen = KeyCombo(keyCode: 3, keyLabel: "F", modifiers: [.control, .command])
 }
 
@@ -194,6 +202,22 @@ public struct GestureThresholds: Sendable, Codable, Equatable {
     public var dragLockMinRadiusRatio: Double
     /// 合并触发时收缩幅度需占质心平移的最小主导比（避免拖拽中斜向收指误触）
     public var mergeMinConvergenceRatio: Double
+    /// TipTap 首次伴随指落下前锚点需单独停留的最小时长（默认 0.08s，防双指右键误触）
+    public var tipTapAnchorMinHold: Double
+    /// TipTap 伴随指落下到抬起的最大允许耗时（默认 0.25s）
+    public var tipTapMaxDuration: Double
+    /// TipTap 伴随指轻触期间锚点允许的最大归一化偏移（默认 0.045）
+    public var tipTapMaxAnchorShift: Double
+    /// TipTap 伴随指与锚点在 X 轴的最小水平距离（默认 0.03）
+    public var tipTapMinHorizontalGap: Double
+    /// TipTap 伴随指轻触允许的最大归一化位移（默认 0.055，比四指平触更宽容斜向敲击）
+    public var tipTapMaxTapperDisplacement: Double
+    /// TipTap 伴随指与锚点在 Y 轴的最大允许高度差（默认 0.18，确保两指大致同高左右并排）
+    public var tipTapMaxVerticalOffset: Double
+    /// TipTap 锚点最小 Y 坐标（默认 0.15，排除底边轻搭的大拇指）
+    public var tipTapAnchorMinY: Double
+    /// TipTap 单指停稳计时的位移阈值（默认 0.02，超过此位移视为滑动光标需重新计时）
+    public var tipTapAnchorSettleDrift: Double
 
     public static let `default` = GestureThresholds(
         tapMaxDuration: 0.18,
@@ -206,7 +230,15 @@ public struct GestureThresholds: Sendable, Codable, Equatable {
         enableThreeFingerDragProtection: true,
         dragLockCentroidThreshold: 0.04,
         dragLockMinRadiusRatio: 0.82,
-        mergeMinConvergenceRatio: 0.45
+        mergeMinConvergenceRatio: 0.45,
+        tipTapAnchorMinHold: 0.08,
+        tipTapMaxDuration: 0.25,
+        tipTapMaxAnchorShift: 0.045,
+        tipTapMinHorizontalGap: 0.03,
+        tipTapMaxTapperDisplacement: 0.055,
+        tipTapMaxVerticalOffset: 0.18,
+        tipTapAnchorMinY: 0.15,
+        tipTapAnchorSettleDrift: 0.02
     )
 
     public init(
@@ -220,7 +252,15 @@ public struct GestureThresholds: Sendable, Codable, Equatable {
         enableThreeFingerDragProtection: Bool = true,
         dragLockCentroidThreshold: Double = 0.04,
         dragLockMinRadiusRatio: Double = 0.82,
-        mergeMinConvergenceRatio: Double = 0.45
+        mergeMinConvergenceRatio: Double = 0.45,
+        tipTapAnchorMinHold: Double = 0.08,
+        tipTapMaxDuration: Double = 0.25,
+        tipTapMaxAnchorShift: Double = 0.045,
+        tipTapMinHorizontalGap: Double = 0.03,
+        tipTapMaxTapperDisplacement: Double = 0.055,
+        tipTapMaxVerticalOffset: Double = 0.18,
+        tipTapAnchorMinY: Double = 0.15,
+        tipTapAnchorSettleDrift: Double = 0.02
     ) {
         self.tapMaxDuration = tapMaxDuration
         self.tapMaxDisplacement = tapMaxDisplacement
@@ -233,6 +273,14 @@ public struct GestureThresholds: Sendable, Codable, Equatable {
         self.dragLockCentroidThreshold = dragLockCentroidThreshold
         self.dragLockMinRadiusRatio = dragLockMinRadiusRatio
         self.mergeMinConvergenceRatio = mergeMinConvergenceRatio
+        self.tipTapAnchorMinHold = tipTapAnchorMinHold
+        self.tipTapMaxDuration = tipTapMaxDuration
+        self.tipTapMaxAnchorShift = tipTapMaxAnchorShift
+        self.tipTapMinHorizontalGap = tipTapMinHorizontalGap
+        self.tipTapMaxTapperDisplacement = tipTapMaxTapperDisplacement
+        self.tipTapMaxVerticalOffset = tipTapMaxVerticalOffset
+        self.tipTapAnchorMinY = tipTapAnchorMinY
+        self.tipTapAnchorSettleDrift = tipTapAnchorSettleDrift
     }
 
     public init(from decoder: Decoder) throws {
@@ -249,6 +297,14 @@ public struct GestureThresholds: Sendable, Codable, Equatable {
         self.dragLockCentroidThreshold = try container.decodeIfPresent(Double.self, forKey: .dragLockCentroidThreshold) ?? defaults.dragLockCentroidThreshold
         self.dragLockMinRadiusRatio = try container.decodeIfPresent(Double.self, forKey: .dragLockMinRadiusRatio) ?? defaults.dragLockMinRadiusRatio
         self.mergeMinConvergenceRatio = try container.decodeIfPresent(Double.self, forKey: .mergeMinConvergenceRatio) ?? defaults.mergeMinConvergenceRatio
+        self.tipTapAnchorMinHold = try container.decodeIfPresent(Double.self, forKey: .tipTapAnchorMinHold) ?? defaults.tipTapAnchorMinHold
+        self.tipTapMaxDuration = try container.decodeIfPresent(Double.self, forKey: .tipTapMaxDuration) ?? defaults.tipTapMaxDuration
+        self.tipTapMaxAnchorShift = try container.decodeIfPresent(Double.self, forKey: .tipTapMaxAnchorShift) ?? defaults.tipTapMaxAnchorShift
+        self.tipTapMinHorizontalGap = try container.decodeIfPresent(Double.self, forKey: .tipTapMinHorizontalGap) ?? defaults.tipTapMinHorizontalGap
+        self.tipTapMaxTapperDisplacement = try container.decodeIfPresent(Double.self, forKey: .tipTapMaxTapperDisplacement) ?? defaults.tipTapMaxTapperDisplacement
+        self.tipTapMaxVerticalOffset = try container.decodeIfPresent(Double.self, forKey: .tipTapMaxVerticalOffset) ?? defaults.tipTapMaxVerticalOffset
+        self.tipTapAnchorMinY = try container.decodeIfPresent(Double.self, forKey: .tipTapAnchorMinY) ?? defaults.tipTapAnchorMinY
+        self.tipTapAnchorSettleDrift = try container.decodeIfPresent(Double.self, forKey: .tipTapAnchorSettleDrift) ?? defaults.tipTapAnchorSettleDrift
     }
 }
 
@@ -258,9 +314,11 @@ public struct MotiTouchConfig: Sendable, Codable, Equatable {
     public var actions: GestureActionMap
     public var thresholds: GestureThresholds
     public var appRules: [AppGestureRule]
+    /// 是否在触发有效手势时显示轻触视觉 HUD（默认开启）
+    public var isVisualHUDEnabled: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case isEnabled, actions, thresholds, appRules
+        case isEnabled, actions, thresholds, appRules, isVisualHUDEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -269,30 +327,36 @@ public struct MotiTouchConfig: Sendable, Codable, Equatable {
         actions = try container.decodeGestureActionMap(forKey: .actions)
         thresholds = try container.decode(GestureThresholds.self, forKey: .thresholds)
         appRules = try container.decode([AppGestureRule].self, forKey: .appRules)
+        isVisualHUDEnabled = try container.decodeIfPresent(Bool.self, forKey: .isVisualHUDEnabled) ?? true
     }
 
     public static let `default` = MotiTouchConfig(
         isEnabled: true,
         actions: [
             .threeFingerMerge: .keyCombo(.closeTab),
+            .tipTapLeft: .keyCombo(.navigateBack),
+            .tipTapRight: .keyCombo(.navigateForward),
             .fourFingerTap: .none,
             .fourFingerDoubleTap: .none,
             .fourFingerClick: .none
         ],
         thresholds: .default,
-        appRules: []
+        appRules: [],
+        isVisualHUDEnabled: true
     )
 
     public init(
         isEnabled: Bool,
         actions: GestureActionMap,
         thresholds: GestureThresholds,
-        appRules: [AppGestureRule]
+        appRules: [AppGestureRule],
+        isVisualHUDEnabled: Bool = true
     ) {
         self.isEnabled = isEnabled
         self.actions = actions
         self.thresholds = thresholds
         self.appRules = appRules
+        self.isVisualHUDEnabled = isVisualHUDEnabled
     }
 
     /// 统一规则裁决：结合全局开关与前台应用规则计算最终动作

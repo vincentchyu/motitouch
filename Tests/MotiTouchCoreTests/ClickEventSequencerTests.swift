@@ -84,4 +84,41 @@ final class ClickEventSequencerTests: XCTestCase {
         XCTAssertEqual(seq.handleMouseDragged(), [.passOriginal])
         XCTAssertEqual(seq.handleMouseUp(), [.passOriginal])
     }
+
+    func testTipTapSuppressionSwallowsAccompanyingClickWithoutMarkingPhysicalClickConsumed() {
+        var seq = ClickEventSequencer()
+        seq.recordTipTapTriggered(at: 60.0)
+
+        // 200ms 窗口内（60.05 与 60.20）仅吞噬伴生点击，不能标记 .markPhysicalClickConsumed
+        XCTAssertEqual(
+            seq.handleMouseDown(activeFingerCount: 1, actionIsActive: true, now: 60.05),
+            [.swallowOriginal]
+        )
+        XCTAssertEqual(seq.handleMouseDragged(), [.swallowOriginal])
+        XCTAssertEqual(seq.handleMouseUp(), [.swallowOriginal])
+
+        XCTAssertEqual(
+            seq.handleMouseDown(activeFingerCount: 2, actionIsActive: false, now: 60.20),
+            [.swallowOriginal]
+        )
+        XCTAssertEqual(seq.handleMouseUp(), [.swallowOriginal])
+
+        // 超过 200ms 后恢复放行普通左键点击
+        XCTAssertEqual(
+            seq.handleMouseDown(activeFingerCount: 1, actionIsActive: true, now: 60.201),
+            [.passOriginal]
+        )
+        XCTAssertEqual(seq.handleMouseUp(), [.passOriginal])
+    }
+
+    func testFourFingerClickStillTakesPrecedenceDuringTipTapSuppressionWindow() {
+        var seq = ClickEventSequencer()
+        seq.recordTipTapTriggered(at: 70.0)
+
+        XCTAssertEqual(
+            seq.handleMouseDown(activeFingerCount: 4, actionIsActive: true, now: 70.05),
+            [.markPhysicalClickConsumed, .dispatch(.fourFingerClick), .swallowOriginal]
+        )
+        XCTAssertEqual(seq.handleMouseUp(), [.swallowOriginal])
+    }
 }

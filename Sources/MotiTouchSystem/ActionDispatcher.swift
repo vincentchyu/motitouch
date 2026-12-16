@@ -124,6 +124,9 @@ public final class ActionDispatcher: Sendable {
         let targetQueue = (action == .toggleFullScreen) ? fullScreenQueue : dispatchQueue
         let logStore = diagnosticLog
 
+        // 优先回调视觉 HUD 等即时 UI 反馈，再异步投递事件，避免 HUD 滞后于动作生效
+        completion?(action, shouldSimulate)
+
         targetQueue.async {
             if shouldSimulate {
                 logStore.info(
@@ -144,7 +147,6 @@ public final class ActionDispatcher: Sendable {
                 }
                 Self.execute(action: action, frontmostPID: appSnapshot.pid, diagnosticLog: logStore)
             }
-            completion?(action, shouldSimulate)
         }
         return true
     }
@@ -333,9 +335,10 @@ public final class ActionDispatcher: Sendable {
 
     private static func postMiddleClick(diagnosticLog: DiagnosticLogStore) {
         let currentLocation = CGEvent(source: nil)?.location ?? .zero
-        let source = CGEventSource(stateID: .combinedSessionState)
+        // 使用 .privateState 隔离合成事件源，避免污染全局会话的按键/修饰键状态
+        let source = CGEventSource(stateID: .privateState)
         if source == nil {
-            diagnosticLog.warning("ActionDispatcher", "CGEventSource(.combinedSessionState) 创建失败，尝试使用 nil source 派发中键")
+            diagnosticLog.warning("ActionDispatcher", "CGEventSource(.privateState) 创建失败，尝试使用 nil source 派发中键")
         }
         guard let down = CGEvent(
                   mouseEventSource: source,
@@ -362,9 +365,10 @@ public final class ActionDispatcher: Sendable {
     }
 
     private static func postKeyCombo(_ combo: KeyCombo, diagnosticLog: DiagnosticLogStore) {
-        let source = CGEventSource(stateID: .combinedSessionState)
+        // 使用 .privateState 隔离合成键盘状态，防止 ⇧/⌘ 等修饰键残留到系统会话导致后续轻点变为 Shift+Click 全选文字
+        let source = CGEventSource(stateID: .privateState)
         if source == nil {
-            diagnosticLog.warning("ActionDispatcher", "CGEventSource(.combinedSessionState) 创建失败，尝试使用 nil source 派发快捷键 \(combo.displayString)")
+            diagnosticLog.warning("ActionDispatcher", "CGEventSource(.privateState) 创建失败，尝试使用 nil source 派发快捷键 \(combo.displayString)")
         }
         guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: combo.keyCode, keyDown: true),
               let keyUp = CGEvent(keyboardEventSource: source, virtualKey: combo.keyCode, keyDown: false) else {
@@ -379,7 +383,7 @@ public final class ActionDispatcher: Sendable {
         if combo.modifiers.contains(.control) { flags.insert(.maskControl) }
 
         keyDown.flags = flags
-        keyUp.flags = flags
+        keyUp.flags = []
         keyDown.setIntegerValueField(.eventSourceUserData, value: selfInjectedUserData)
         keyUp.setIntegerValueField(.eventSourceUserData, value: selfInjectedUserData)
         keyDown.post(tap: .cgSessionEventTap)

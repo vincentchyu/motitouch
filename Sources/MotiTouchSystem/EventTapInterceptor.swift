@@ -52,6 +52,14 @@ public final class EventTapInterceptor: @unchecked Sendable {
         stateLock.withLock { $0.isRunning }
     }
 
+    /// 通知事件拦截器刚刚触发了一次有效 TipTap 手势，开启短暂的伴生左键点击抑制窗口
+    public func notifyTipTapTriggered() {
+        let now = ProcessInfo.processInfo.systemUptime
+        stateLock.withLock {
+            $0.sequencer.recordTipTapTriggered(at: now)
+        }
+    }
+
     /// 启动事件拦截（独立线程 RunLoop）
     @discardableResult
     public func start() -> Bool {
@@ -185,7 +193,11 @@ public final class EventTapInterceptor: @unchecked Sendable {
                 )
             }
             if effects.contains(.swallowOriginal) {
-                emitDebug("拦截 4指物理按压 [fingers=\(snapshot.activeCount)]")
+                if effects.contains(.markPhysicalClickConsumed) {
+                    emitDebug("拦截 4指物理按压 [fingers=\(snapshot.activeCount)]")
+                } else {
+                    emitDebug("抑制 TipTap 伴生左键点击 [fingers=\(snapshot.activeCount)]")
+                }
             }
 
         case .leftMouseDragged:

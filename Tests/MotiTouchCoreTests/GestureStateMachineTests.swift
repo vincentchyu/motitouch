@@ -319,4 +319,191 @@ final class GestureStateMachineTests: XCTestCase {
             XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 130.15 + offset, points: [])).triggeredGesture)
         }
     }
+
+    // MARK: - TipTap 单指锚定左右轻触
+
+    func testTipTapLeftThenRightWithoutLiftingAnchor() {
+        let machine = GestureStateMachine()
+        let anchorDown = TouchPoint(id: 1, x: 0.50, y: 0.55, size: 1.0, phase: .touching)
+
+        // 中指先落并停留 >= 120ms
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 200.00, points: [anchorDown])).triggeredGesture)
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 200.14, points: [anchorDown])).triggeredGesture)
+
+        // 食指（左侧）轻触并抬起 -> 触发 tipTapLeft
+        let leftTap = TouchPoint(id: 2, x: 0.35, y: 0.50, size: 1.0, phase: .touching)
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 200.15, points: [anchorDown, leftTap])).triggeredGesture)
+        XCTAssertEqual(machine.process(frame: TouchFrame(timestamp: 200.22, points: [anchorDown])).triggeredGesture, .tipTapLeft)
+
+        // 不抬中指，无名指（右侧）轻触并抬起 -> 触发 tipTapRight
+        let rightTap = TouchPoint(id: 3, x: 0.65, y: 0.50, size: 1.0, phase: .touching)
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 200.30, points: [anchorDown, rightTap])).triggeredGesture)
+        XCTAssertEqual(machine.process(frame: TouchFrame(timestamp: 200.38, points: [anchorDown])).triggeredGesture, .tipTapRight)
+
+        // 全抬指不应误触发其他手势
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 200.45, points: [])).triggeredGesture)
+    }
+
+    func testTipTapRepeatedLeftTapsWithoutLiftingAnchor() {
+        let machine = GestureStateMachine()
+        let anchor = TouchPoint(id: 10, x: 0.50, y: 0.55, size: 1.0, phase: .touching)
+
+        _ = machine.process(frame: TouchFrame(timestamp: 210.00, points: [anchor]))
+        for index in 0..<3 {
+            let base = 210.15 + Double(index) * 0.20
+            let left = TouchPoint(id: Int32(11 + index), x: 0.34, y: 0.50, size: 1.0, phase: .touching)
+            XCTAssertNil(machine.process(frame: TouchFrame(timestamp: base, points: [anchor, left])).triggeredGesture)
+            XCTAssertEqual(machine.process(frame: TouchFrame(timestamp: base + 0.08, points: [anchor])).triggeredGesture, .tipTapLeft)
+        }
+    }
+
+    func testTipTapRejectedWhenTwoFingersLandSimultaneouslyOrAnchorHoldTooShort() {
+        let machine = GestureStateMachine()
+
+        // 1) 两指同帧落下
+        let left = TouchPoint(id: 1, x: 0.35, y: 0.50, size: 1.0, phase: .touching)
+        let anchor = TouchPoint(id: 2, x: 0.50, y: 0.55, size: 1.0, phase: .touching)
+        _ = machine.process(frame: TouchFrame(timestamp: 220.00, points: [left, anchor]))
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 220.08, points: [anchor])).triggeredGesture)
+        _ = machine.process(frame: TouchFrame(timestamp: 220.12, points: []))
+
+        // 2) 锚点仅提前 50ms (< 120ms) 落下，即使在 2 指期间跨过 120ms 也不应复活触发
+        _ = machine.process(frame: TouchFrame(timestamp: 221.00, points: [anchor]))
+        _ = machine.process(frame: TouchFrame(timestamp: 221.05, points: [anchor, left]))
+        _ = machine.process(frame: TouchFrame(timestamp: 221.14, points: [anchor, left]))
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 221.18, points: [anchor])).triggeredGesture)
+    }
+
+    func testTipTapRejectedWhenAnchorMovesOrTapperSlidesOrTimesOut() {
+        let machine = GestureStateMachine()
+        let anchorStart = TouchPoint(id: 1, x: 0.50, y: 0.55, size: 1.0, phase: .touching)
+        let leftStart = TouchPoint(id: 2, x: 0.35, y: 0.50, size: 1.0, phase: .touching)
+
+        // 1) 伴随指滑动距离 >= 0.055 不触发，但抬起后仍可用同一锚点重新轻触
+        _ = machine.process(frame: TouchFrame(timestamp: 230.00, points: [anchorStart]))
+        _ = machine.process(frame: TouchFrame(timestamp: 230.15, points: [anchorStart, leftStart]))
+        let leftSlid = TouchPoint(id: 2, x: 0.35, y: 0.56, size: 1.0, phase: .touching)
+        _ = machine.process(frame: TouchFrame(timestamp: 230.18, points: [anchorStart, leftSlid]))
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 230.22, points: [anchorStart])).triggeredGesture)
+
+        // 2) 伴随指超时 (>= 250ms) 不触发，且后续停留期间不复活
+        let leftAgain = TouchPoint(id: 3, x: 0.35, y: 0.50, size: 1.0, phase: .touching)
+        _ = machine.process(frame: TouchFrame(timestamp: 230.30, points: [anchorStart, leftAgain]))
+        _ = machine.process(frame: TouchFrame(timestamp: 230.58, points: [anchorStart, leftAgain]))
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 230.60, points: [anchorStart])).triggeredGesture)
+
+        // 3) 首次轻触前锚点偏移 >= 0.045（如双指滚动）立即锁定整个周期
+        let rightTap = TouchPoint(id: 4, x: 0.65, y: 0.50, size: 1.0, phase: .touching)
+        let anchorMoved = TouchPoint(id: 1, x: 0.50, y: 0.60, size: 1.0, phase: .touching)
+        _ = machine.process(frame: TouchFrame(timestamp: 230.70, points: [anchorStart, rightTap]))
+        _ = machine.process(frame: TouchFrame(timestamp: 230.74, points: [anchorMoved, rightTap]))
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 230.78, points: [anchorMoved])).triggeredGesture)
+    }
+
+    func testTipTapRejectedOnThreeFingerTransitionOrAnchorLiftOrVerticalAlignment() {
+        let machine = GestureStateMachine()
+        let anchor = TouchPoint(id: 1, x: 0.50, y: 0.55, size: 1.0, phase: .touching)
+        let left = TouchPoint(id: 2, x: 0.35, y: 0.50, size: 1.0, phase: .touching)
+        let third = TouchPoint(id: 3, x: 0.65, y: 0.50, size: 1.0, phase: .touching)
+
+        // 1) 出现 3 指后逐指抬起（3 -> 2 -> 1）绝不误触发 TipTap
+        _ = machine.process(frame: TouchFrame(timestamp: 240.00, points: [anchor]))
+        _ = machine.process(frame: TouchFrame(timestamp: 240.14, points: [anchor, left]))
+        _ = machine.process(frame: TouchFrame(timestamp: 240.16, points: [anchor, left, third]))
+        _ = machine.process(frame: TouchFrame(timestamp: 240.20, points: [anchor, left]))
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 240.24, points: [anchor])).triggeredGesture)
+        _ = machine.process(frame: TouchFrame(timestamp: 240.30, points: []))
+
+        // 2) 抬起锚点留下伴随指不触发
+        _ = machine.process(frame: TouchFrame(timestamp: 241.00, points: [anchor]))
+        _ = machine.process(frame: TouchFrame(timestamp: 241.15, points: [anchor, left]))
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 241.20, points: [left])).triggeredGesture)
+        _ = machine.process(frame: TouchFrame(timestamp: 241.25, points: []))
+
+        // 3) 水平间距过小（< 0.03，上下排列）不触发
+        let verticalSecond = TouchPoint(id: 4, x: 0.51, y: 0.35, size: 1.0, phase: .touching)
+        _ = machine.process(frame: TouchFrame(timestamp: 242.00, points: [anchor]))
+        _ = machine.process(frame: TouchFrame(timestamp: 242.15, points: [anchor, verticalSecond]))
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 242.20, points: [anchor])).triggeredGesture)
+    }
+
+    func testTipTapRejectedWhenPhysicalClickConsumed() {
+        let machine = GestureStateMachine()
+        let anchor = TouchPoint(id: 1, x: 0.50, y: 0.55, size: 1.0, phase: .touching)
+        let left = TouchPoint(id: 2, x: 0.35, y: 0.50, size: 1.0, phase: .touching)
+
+        _ = machine.process(frame: TouchFrame(timestamp: 250.00, points: [anchor]))
+        _ = machine.process(frame: TouchFrame(timestamp: 250.14, points: [anchor, left]))
+        machine.markPhysicalClickConsumed()
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 250.20, points: [anchor])).triggeredGesture)
+    }
+
+    func testTipTapRejectedForBottomThumbRestOrLargeVerticalOffset() {
+        let machine = GestureStateMachine()
+
+        // 1) 锚点位于底边大拇指区域 (y = 0.08 < 0.15)，食指在上方轻点不触发
+        let bottomThumb = TouchPoint(id: 1, x: 0.45, y: 0.08, size: 1.0, phase: .touching)
+        let upperTap = TouchPoint(id: 2, x: 0.60, y: 0.45, size: 1.0, phase: .touching)
+        _ = machine.process(frame: TouchFrame(timestamp: 260.00, points: [bottomThumb]))
+        _ = machine.process(frame: TouchFrame(timestamp: 260.20, points: [bottomThumb, upperTap]))
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 260.26, points: [bottomThumb])).triggeredGesture)
+        _ = machine.process(frame: TouchFrame(timestamp: 260.30, points: []))
+
+        // 2) 两指高度差过大 (|dy| = 0.30 > 0.18) 不触发
+        let lowAnchor = TouchPoint(id: 3, x: 0.50, y: 0.30, size: 1.0, phase: .touching)
+        let highTap = TouchPoint(id: 4, x: 0.35, y: 0.60, size: 1.0, phase: .touching)
+        _ = machine.process(frame: TouchFrame(timestamp: 261.00, points: [lowAnchor]))
+        _ = machine.process(frame: TouchFrame(timestamp: 261.20, points: [lowAnchor, highTap]))
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 261.26, points: [lowAnchor])).triggeredGesture)
+    }
+
+    func testTipTapRequiresAnchorToResettleAfterCursorMove() {
+        let machine = GestureStateMachine()
+
+        // 1) 单指滑动光标到 t+0.50 才停稳，30ms 后伴随指轻触 -> 未停稳够 80ms，不触发
+        let base1 = 270.00
+        for step in 0...50 {
+            let progress = Double(step) / 50.0
+            let pt = TouchPoint(id: 1, x: 0.30 + 0.25 * progress, y: 0.50, size: 1.0, phase: .touching)
+            _ = machine.process(frame: TouchFrame(timestamp: base1 + Double(step) * 0.01, points: [pt]))
+        }
+        let settledAnchor1 = TouchPoint(id: 1, x: 0.55, y: 0.50, size: 1.0, phase: .touching)
+        let tapper1 = TouchPoint(id: 2, x: 0.40, y: 0.48, size: 1.0, phase: .touching)
+        _ = machine.process(frame: TouchFrame(timestamp: base1 + 0.53, points: [settledAnchor1, tapper1]))
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: base1 + 0.58, points: [settledAnchor1])).triggeredGesture)
+        _ = machine.process(frame: TouchFrame(timestamp: base1 + 0.65, points: []))
+
+        // 2) 同样滑动结束后静止停稳到 t+0.62（> 80ms），再轻触抬起 -> 触发 .tipTapLeft
+        let base2 = 280.00
+        for step in 0...50 {
+            let progress = Double(step) / 50.0
+            let pt = TouchPoint(id: 3, x: 0.30 + 0.25 * progress, y: 0.50, size: 1.0, phase: .touching)
+            _ = machine.process(frame: TouchFrame(timestamp: base2 + Double(step) * 0.01, points: [pt]))
+        }
+        let settledAnchor2 = TouchPoint(id: 3, x: 0.55, y: 0.50, size: 1.0, phase: .touching)
+        let tapper2 = TouchPoint(id: 4, x: 0.40, y: 0.48, size: 1.0, phase: .touching)
+        _ = machine.process(frame: TouchFrame(timestamp: base2 + 0.62, points: [settledAnchor2]))
+        _ = machine.process(frame: TouchFrame(timestamp: base2 + 0.62, points: [settledAnchor2, tapper2]))
+        XCTAssertEqual(machine.process(frame: TouchFrame(timestamp: base2 + 0.68, points: [settledAnchor2])).triggeredGesture, .tipTapLeft)
+    }
+
+    func testTipTapChainDisarmsAfterAnchorDrift() {
+        let machine = GestureStateMachine()
+        let anchorStart = TouchPoint(id: 1, x: 0.50, y: 0.55, size: 1.0, phase: .touching)
+        let left1 = TouchPoint(id: 2, x: 0.35, y: 0.50, size: 1.0, phase: .touching)
+
+        // 先触发一次，进入连击免检态
+        _ = machine.process(frame: TouchFrame(timestamp: 290.00, points: [anchorStart]))
+        _ = machine.process(frame: TouchFrame(timestamp: 290.12, points: [anchorStart, left1]))
+        XCTAssertEqual(machine.process(frame: TouchFrame(timestamp: 290.18, points: [anchorStart])).triggeredGesture, .tipTapLeft)
+
+        // 单指移动 0.05 (> 0.02)，解除连击免检并重新开始停稳计时
+        let anchorDrifted = TouchPoint(id: 1, x: 0.55, y: 0.55, size: 1.0, phase: .touching)
+        _ = machine.process(frame: TouchFrame(timestamp: 290.22, points: [anchorDrifted]))
+
+        // 移动后仅 30ms 即轻触 -> 未重新停稳，不触发
+        let left2 = TouchPoint(id: 3, x: 0.35, y: 0.50, size: 1.0, phase: .touching)
+        _ = machine.process(frame: TouchFrame(timestamp: 290.25, points: [anchorDrifted, left2]))
+        XCTAssertNil(machine.process(frame: TouchFrame(timestamp: 290.30, points: [anchorDrifted])).triggeredGesture)
+    }
 }

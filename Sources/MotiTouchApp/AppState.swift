@@ -31,6 +31,9 @@ public final class AppState {
         didSet {
             configStore.save(config)
             deviceManager.applyConfig(config)
+            if !config.isVisualHUDEnabled {
+                hudController.hideImmediately()
+            }
         }
     }
 
@@ -52,6 +55,7 @@ public final class AppState {
     private let configStore: ConfigStore
     private let actionDispatcher: ActionDispatcher
     public let deviceManager: MultitouchDeviceManager
+    private let hudController = GestureHUDController()
     private var permissionPollingTask: Task<Void, Never>?
 
     public init() {
@@ -84,6 +88,9 @@ public final class AppState {
                     self.lastTriggeredDescription = "[模拟演练] \(gesture.title) → \(action.displayName)"
                 } else {
                     self.lastTriggeredDescription = "\(gesture.title) → \(action.displayName)"
+                }
+                if self.config.isVisualHUDEnabled, action.isActive {
+                    self.hudController.show(gesture: gesture, action: action, isSimulated: isSimulated)
                 }
             }
         }
@@ -225,6 +232,16 @@ public final class AppState {
     public func setAppRuleDisabledAll(id: UUID, isDisabledAll: Bool) {
         guard let index = config.appRules.firstIndex(where: { $0.id == id }) else { return }
         config.appRules[index].isDisabledAll = isDisabledAll
+    }
+
+    /// 按规则 ID 安全更新单个手势的应用专属覆盖动作（传 nil 表示清除覆盖、跟随全局）
+    public func setAppRuleOverride(id: UUID, gesture: GestureKind, action: GestureAction?) {
+        guard let index = config.appRules.firstIndex(where: { $0.id == id }) else { return }
+        if let action {
+            config.appRules[index].overrides[gesture] = action
+        } else {
+            config.appRules[index].overrides.removeValue(forKey: gesture)
+        }
     }
 
     /// 按规则 ID 安全删除应用规则

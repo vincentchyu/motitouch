@@ -1,8 +1,10 @@
 # MotiTouch
 
-专为 **macOS 15+ (Apple Silicon `arm64` & Intel `x86_64` Universal)** 设计的原生极简触控板手势增强工具。菜单栏常驻（`LSUIElement`，无 Dock 图标），专注解决 4 个核心刚需手势：
+专为 **macOS 15+ (Apple Silicon `arm64` & Intel `x86_64` Universal)** 设计的原生极简触控板手势增强工具。菜单栏常驻（`LSUIElement`，无 Dock 图标），配备轻量级触发视觉 HUD 与按应用独立覆盖规则，专注解决核心刚需手势：
 
 - **三指合并（平行向内收拢）**：默认触发 `⌘W`（关闭当前标签页/窗口）
+- **单指锚定 + 左侧轻触（食指）**：中指停留触控板、左侧食指轻触抬起，默认触发 `⌘[`（后退 / 上一层，支持连续轻触）
+- **单指锚定 + 右侧轻触（无名指）**：中指停留触控板、右侧无名指轻触抬起，默认触发 `⌘]`（前进 / 下一层，支持连续交替）
 - **四指轻触（Tap）**：按需配置快捷键、系统全屏或中键
 - **四指快速轻触两次（Double Tap）**：按需启用与配置（默认关闭，开启后单击将短暂等待区分双击）
 - **四指物理点按（Click）**：四指同时按下触控板，吞噬原左键并触发指定动作
@@ -51,7 +53,7 @@ make run
 make install
 
 # 本地打包多架构 Universal DMG/ZIP 至 dist/
-make release-local VERSION=v0.1.0
+make release-local VERSION=v0.4.0
 ```
 
 ---

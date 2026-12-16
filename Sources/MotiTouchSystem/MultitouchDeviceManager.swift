@@ -355,6 +355,10 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
     }
 
     private func dispatchGesture(_ gesture: GestureKind) {
+        if (gesture == .tipTapLeft || gesture == .tipTapRight),
+           actionDispatcher.resolvedAction(for: gesture).isActive {
+            eventTapInterceptor?.notifyTipTapTriggered()
+        }
         let notifyHandler = gestureEventHandler
         actionDispatcher.dispatchIfActive(gesture: gesture) { executedAction, isSimulated in
             notifyHandler?(gesture, executedAction, isSimulated)

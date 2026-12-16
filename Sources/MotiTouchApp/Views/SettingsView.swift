@@ -50,6 +50,8 @@ private struct GesturesTabView: View {
         Form {
             Section {
                 Toggle("启用全局手势引擎", isOn: $appState.config.isEnabled)
+                Toggle("触发手势时显示轻触视觉 HUD", isOn: $appState.config.isVisualHUDEnabled)
+                    .accessibilityIdentifier(MotiAccessibilityID.visualHUDToggle)
                 LabeledContent("最近触发") {
                     Text(appState.lastTriggeredDescription)
                         .foregroundStyle(.secondary)
@@ -82,55 +84,59 @@ private struct GesturesTabView: View {
     }
 }
 
+private enum GestureActionPreset: String, CaseIterable, Identifiable, Hashable {
+    case none = "无动作（不拦截）"
+    case middleClick = "鼠标中键点击"
+    case closeTab = "关闭标签页 (⌘W)"
+    case reopenTab = "恢复关闭标签页 (⇧⌘T)"
+    case refreshPage = "刷新页面 (⌘R)"
+    case prevTab = "上一标签页 (⇧⌘[)"
+    case nextTab = "下一标签页 (⇧⌘])"
+    case navigateBack = "后退 / 上一层 (⌘[)"
+    case navigateForward = "前进 / 下一层 (⌘])"
+    case toggleFullScreen = "进入 / 退出全屏"
+    case quitApp = "退出应用 (⌘Q)"
+
+    var id: String { rawValue }
+
+    var action: GestureAction {
+        switch self {
+        case .none: return .none
+        case .middleClick: return .middleClick
+        case .closeTab: return .keyCombo(.closeTab)
+        case .reopenTab: return .keyCombo(.reopenTab)
+        case .refreshPage: return .keyCombo(.refreshPage)
+        case .prevTab: return .keyCombo(.prevTab)
+        case .nextTab: return .keyCombo(.nextTab)
+        case .navigateBack: return .keyCombo(.navigateBack)
+        case .navigateForward: return .keyCombo(.navigateForward)
+        case .toggleFullScreen: return .toggleFullScreen
+        case .quitApp: return .keyCombo(.quitApp)
+        }
+    }
+
+    static func from(_ action: GestureAction) -> GestureActionPreset {
+        switch action {
+        case .none: return .none
+        case .middleClick: return .middleClick
+        case .toggleFullScreen: return .toggleFullScreen
+        case .keyCombo(let combo):
+            return GestureActionPreset.allCases.first(where: { $0.action == .keyCombo(combo) }) ?? .closeTab
+        }
+    }
+}
+
 private struct GestureActionRow: View {
     let kind: GestureKind
     @Binding var action: GestureAction
 
-    private enum ActionPreset: String, CaseIterable, Identifiable {
-        case none = "无动作（不拦截）"
-        case middleClick = "鼠标中键点击"
-        case closeTab = "关闭标签页 (⌘W)"
-        case reopenTab = "恢复关闭标签页 (⇧⌘T)"
-        case refreshPage = "刷新页面 (⌘R)"
-        case prevTab = "上一标签页 (⇧⌘[)"
-        case nextTab = "下一标签页 (⇧⌘])"
-        case toggleFullScreen = "进入 / 退出全屏"
-        case quitApp = "退出应用 (⌘Q)"
-
-        var id: String { rawValue }
-
-        var action: GestureAction {
-            switch self {
-            case .none: return .none
-            case .middleClick: return .middleClick
-            case .closeTab: return .keyCombo(.closeTab)
-            case .reopenTab: return .keyCombo(.reopenTab)
-            case .refreshPage: return .keyCombo(.refreshPage)
-            case .prevTab: return .keyCombo(.prevTab)
-            case .nextTab: return .keyCombo(.nextTab)
-            case .toggleFullScreen: return .toggleFullScreen
-            case .quitApp: return .keyCombo(.quitApp)
-            }
-        }
-
-        static func from(_ action: GestureAction) -> ActionPreset {
-            switch action {
-            case .none: return .none
-            case .middleClick: return .middleClick
-            case .toggleFullScreen: return .toggleFullScreen
-            case .keyCombo(let combo):
-                return ActionPreset.allCases.first(where: { $0.action == .keyCombo(combo) }) ?? .closeTab
-            }
-        }
-    }
-
     var body: some View {
         LabeledContent {
             Picker("", selection: Binding(
-                get: { ActionPreset.from(action) },
+                get: { GestureActionPreset.from(action) },
                 set: { action = $0.action }
             )) {
-                ForEach(ActionPreset.allCases) { preset in
+                ForEach(GestureActionPreset.allCases) { preset in
                     Text(preset.rawValue).tag(preset)
                 }
             }
@@ -185,6 +191,23 @@ private struct ThresholdsTabView: View {
                     value: $appState.config.thresholds.mergeMinStartRadius,
                     range: 0.02...0.10,
                     step: 0.005
+                )
+            }
+
+            Section("单指锚定左右轻触（TipTap）") {
+                ThresholdSliderRow(
+                    title: "锚点最小停留时长",
+                    valueText: "\(Int(appState.config.thresholds.tipTapAnchorMinHold * 1000)) ms",
+                    value: $appState.config.thresholds.tipTapAnchorMinHold,
+                    range: 0.04...0.25,
+                    step: 0.01
+                )
+                ThresholdSliderRow(
+                    title: "伴随指最大轻触耗时",
+                    valueText: "\(Int(appState.config.thresholds.tipTapMaxDuration * 1000)) ms",
+                    value: $appState.config.thresholds.tipTapMaxDuration,
+                    range: 0.12...0.40,
+                    step: 0.01
                 )
             }
 
@@ -262,20 +285,35 @@ private struct AppRulesTabView: View {
     @Bindable var appState: AppState
     @State private var newBundleID: String = ""
     @State private var newAppName: String = ""
+    @State private var expandedRuleIDs: Set<UUID> = []
+
+    private static let commonPresets: [(name: String, bundleID: String)] = [
+        ("Safari", "com.apple.Safari"),
+        ("访达 (Finder)", "com.apple.finder"),
+        ("Google Chrome", "com.google.Chrome"),
+        ("VS Code", "com.microsoft.VSCode")
+    ]
 
     var body: some View {
         Form {
-            Section("新增应用规则（如 IDE / 远程桌面 / 游戏禁用手势）") {
+            Section("新增应用规则（优先级高于全局映射，可单独覆盖或整应用禁用）") {
                 TextField("Bundle ID（例如 com.microsoft.VSCode）", text: $newBundleID)
                 TextField("应用显示名（可选）", text: $newAppName)
                 HStack {
-                    Button("从预设快速填入 Safari") {
-                        newBundleID = "com.apple.Safari"
-                        newAppName = "Safari"
+                    Menu("从常用预设添加") {
+                        ForEach(Self.commonPresets, id: \.bundleID) { preset in
+                            Button("\(preset.name) (\(preset.bundleID))") {
+                                addAndExpand(bundleID: preset.bundleID, appName: preset.name)
+                            }
+                            .disabled(appState.config.appRules.contains(where: { $0.bundleIdentifier == preset.bundleID }))
+                        }
                     }
+                    .fixedSize()
+
                     Spacer()
+
                     Button("添加规则") {
-                        appState.addAppRule(bundleIdentifier: newBundleID, appName: newAppName)
+                        addAndExpand(bundleID: newBundleID, appName: newAppName)
                         newBundleID = ""
                         newAppName = ""
                     }
@@ -289,38 +327,149 @@ private struct AppRulesTabView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(appState.config.appRules) { rule in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(rule.appName)
-                                Text(rule.bundleIdentifier)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Toggle(
-                                "全部禁用",
-                                isOn: Binding(
-                                    get: {
-                                        appState.config.appRules.first(where: { $0.id == rule.id })?.isDisabledAll ?? false
-                                    },
-                                    set: { newValue in
-                                        appState.setAppRuleDisabledAll(id: rule.id, isDisabledAll: newValue)
+                        AppRuleCardView(
+                            appState: appState,
+                            rule: rule,
+                            isExpanded: Binding(
+                                get: { expandedRuleIDs.contains(rule.id) },
+                                set: { isExpanded in
+                                    if isExpanded {
+                                        expandedRuleIDs.insert(rule.id)
+                                    } else {
+                                        expandedRuleIDs.remove(rule.id)
                                     }
-                                )
+                                }
                             )
-                            .toggleStyle(.switch)
-                            Button(role: .destructive) {
-                                appState.removeAppRule(id: rule.id)
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                        }
+                        )
                     }
                 }
             }
         }
         .formStyle(.grouped)
+        .onAppear {
+            if expandedRuleIDs.isEmpty, let first = appState.config.appRules.first {
+                expandedRuleIDs.insert(first.id)
+            }
+        }
+    }
+
+    private func addAndExpand(bundleID: String, appName: String) {
+        let trimmed = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        appState.addAppRule(bundleIdentifier: trimmed, appName: appName)
+        if let created = appState.config.appRules.first(where: { $0.bundleIdentifier == trimmed }) {
+            expandedRuleIDs.insert(created.id)
+        }
+    }
+}
+
+private struct AppRuleCardView: View {
+    @Bindable var appState: AppState
+    let rule: AppGestureRule
+    @Binding var isExpanded: Bool
+
+    private var statusText: String {
+        if rule.isDisabledAll {
+            return "已禁用全部手势"
+        }
+        let overrideCount = rule.overrides.count
+        return overrideCount > 0 ? "已单独覆盖 \(overrideCount) 项" : "跟随全局配置"
+    }
+
+    private var statusColor: Color {
+        if rule.isDisabledAll {
+            return .red
+        }
+        return rule.overrides.isEmpty ? .secondary : .accentColor
+    }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $isExpanded) {
+            if rule.isDisabledAll {
+                Text("已开启「全部禁用」，在 \(rule.appName) 处于前台时将忽略所有 MotiTouch 手势。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 6)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(GestureKind.allCases) { kind in
+                        let globalAction = appState.config.actions[kind] ?? .none
+                        let overrideAction = rule.overrides[kind]
+
+                        HStack {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(kind.title)
+                                    .font(.callout)
+                                Text(overrideAction == nil ? "当前跟随全局：\(globalAction.displayName)" : "已单独覆盖（优先于全局）")
+                                    .font(.caption2)
+                                    .foregroundStyle(overrideAction == nil ? Color.secondary : Color.accentColor)
+                            }
+                            Spacer()
+                            Picker("", selection: Binding<GestureActionPreset?>(
+                                get: { overrideAction.map { GestureActionPreset.from($0) } },
+                                set: { newPreset in
+                                    appState.setAppRuleOverride(id: rule.id, gesture: kind, action: newPreset?.action)
+                                }
+                            )) {
+                                Text("跟随全局 (\(globalAction.displayName))")
+                                    .tag(GestureActionPreset?.none)
+                                Divider()
+                                ForEach(GestureActionPreset.allCases) { preset in
+                                    Text(preset.rawValue)
+                                        .tag(Optional(preset))
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 220)
+                        }
+                    }
+                }
+                .padding(.top, 6)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text(rule.appName)
+                            .fontWeight(.medium)
+                        Text(statusText)
+                            .font(.caption2)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(statusColor.opacity(0.12), in: Capsule())
+                            .foregroundStyle(statusColor)
+                    }
+                    Text(rule.bundleIdentifier)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                HStack(spacing: 6) {
+                    Text("全部禁用")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Toggle("", isOn: Binding(
+                        get: {
+                            appState.config.appRules.first(where: { $0.id == rule.id })?.isDisabledAll ?? false
+                        },
+                        set: { newValue in
+                            appState.setAppRuleDisabledAll(id: rule.id, isDisabledAll: newValue)
+                        }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+
+                Button(role: .destructive) {
+                    appState.removeAppRule(id: rule.id)
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+            }
+        }
     }
 }
 

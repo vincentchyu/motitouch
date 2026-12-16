@@ -3,12 +3,19 @@ import XCTest
 final class GestureModelsTests: XCTestCase {
     func testGestureKindMetadataCoverage() {
         let ids = Set(GestureKind.allCases.map(\.id))
-        XCTAssertEqual(ids.count, 4)
+        XCTAssertEqual(ids.count, 6)
         for kind in GestureKind.allCases {
             XCTAssertFalse(kind.title.isEmpty)
             XCTAssertFalse(kind.subtitle.isEmpty)
         }
         XCTAssertEqual(GestureKind.fourFingerTap.doubleTapCounterpart, .fourFingerDoubleTap)
+        XCTAssertNil(GestureKind.tipTapLeft.doubleTapCounterpart)
+        XCTAssertNil(GestureKind.tipTapRight.doubleTapCounterpart)
+
+        let defaults = MotiTouchConfig.default
+        XCTAssertTrue(defaults.isVisualHUDEnabled)
+        XCTAssertEqual(defaults.actions[.tipTapLeft], .keyCombo(.navigateBack))
+        XCTAssertEqual(defaults.actions[.tipTapRight], .keyCombo(.navigateForward))
     }
 
     func testDoubleTapGesturesAreDisabledByDefaultAndCanBeMapped() {
@@ -34,6 +41,13 @@ final class GestureModelsTests: XCTestCase {
         let decoded = try JSONDecoder().decode(MotiTouchConfig.self, from: Data(json.utf8))
         XCTAssertEqual(decoded, legacy)
         XCTAssertEqual(decoded.resolvedAction(for: .fourFingerClick, frontmostBundleID: nil), .keyCombo(.refreshPage))
+
+        // 验证缺少 isVisualHUDEnabled 字段的旧版配置 JSON 解码后默认开启视觉 HUD
+        let strippedJSON = json
+            .replacingOccurrences(of: ",\"isVisualHUDEnabled\":true", with: "")
+            .replacingOccurrences(of: "\"isVisualHUDEnabled\":true,", with: "")
+        let legacyWithoutHUD = try JSONDecoder().decode(MotiTouchConfig.self, from: Data(strippedJSON.utf8))
+        XCTAssertTrue(legacyWithoutHUD.isVisualHUDEnabled)
     }
 
     func testLegacyFullScreenKeyComboNormalizedAndAppRuleIgnoresRemovedGestures() throws {
@@ -76,6 +90,8 @@ final class GestureModelsTests: XCTestCase {
         XCTAssertEqual(KeyCombo.refreshPage.displayString, "⌘R")
         XCTAssertEqual(KeyCombo.prevTab.displayString, "⇧⌘[")
         XCTAssertEqual(KeyCombo.nextTab.displayString, "⇧⌘]")
+        XCTAssertEqual(KeyCombo.navigateBack.displayString, "⌘[")
+        XCTAssertEqual(KeyCombo.navigateForward.displayString, "⌘]")
         XCTAssertEqual(KeyCombo.toggleFullScreen.displayString, "⌃⌘F")
     }
 
@@ -123,6 +139,14 @@ final class GestureModelsTests: XCTestCase {
         XCTAssertEqual(decoded.dragLockCentroidThreshold, 0.04, accuracy: 0.0001)
         XCTAssertEqual(decoded.dragLockMinRadiusRatio, 0.82, accuracy: 0.0001)
         XCTAssertEqual(decoded.mergeMinConvergenceRatio, 0.45, accuracy: 0.0001)
+        XCTAssertEqual(decoded.tipTapAnchorMinHold, 0.08, accuracy: 0.0001)
+        XCTAssertEqual(decoded.tipTapMaxDuration, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(decoded.tipTapMaxAnchorShift, 0.045, accuracy: 0.0001)
+        XCTAssertEqual(decoded.tipTapMinHorizontalGap, 0.03, accuracy: 0.0001)
+        XCTAssertEqual(decoded.tipTapMaxTapperDisplacement, 0.055, accuracy: 0.0001)
+        XCTAssertEqual(decoded.tipTapMaxVerticalOffset, 0.18, accuracy: 0.0001)
+        XCTAssertEqual(decoded.tipTapAnchorMinY, 0.15, accuracy: 0.0001)
+        XCTAssertEqual(decoded.tipTapAnchorSettleDrift, 0.02, accuracy: 0.0001)
     }
 
     func testConfigRoundTripAndResolvedActionBranches() throws {

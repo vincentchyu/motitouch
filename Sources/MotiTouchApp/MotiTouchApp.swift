@@ -10,6 +10,7 @@ enum MotiAccessibilityID {
     static let settingsSidebar = "motitouch.settings.sidebar"
     static let radarCanvas = "motitouch.radar.canvas"
     static let resetDefaultsButton = "motitouch.settings.resetDefaults"
+    static let visualHUDToggle = "motitouch.settings.visualHUDToggle"
     static let onboardingGrantButton = "motitouch.onboarding.grantButton"
 }
 
