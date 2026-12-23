@@ -4,10 +4,25 @@ import Foundation
 public struct StateMachineStepResult: Sendable, Equatable {
     public let triggeredGesture: GestureKind?
     public let snapshot: ActiveTouchSnapshot
+    /// 本帧是否刚结束一个曾触发过 TipTap 的触摸周期（用于全部抬指后的尾帧伴生点击抑制）
+    public let didEndTipTapCycle: Bool
+    /// 本帧是否首次进入三指拖拽保护锁定（每触摸周期至多为 true 一次）
+    public let didEnterThreeFingerDragLock: Bool
+    /// 本帧是否刚结束一个曾触发过三指合并的触摸周期（用于全部抬指后的尾帧伴生左键抑制）
+    public let didEndThreeFingerMergeCycle: Bool
 
-    public init(triggeredGesture: GestureKind?, snapshot: ActiveTouchSnapshot) {
+    public init(
+        triggeredGesture: GestureKind?,
+        snapshot: ActiveTouchSnapshot,
+        didEndTipTapCycle: Bool = false,
+        didEnterThreeFingerDragLock: Bool = false,
+        didEndThreeFingerMergeCycle: Bool = false
+    ) {
         self.triggeredGesture = triggeredGesture
         self.snapshot = snapshot
+        self.didEndTipTapCycle = didEndTipTapCycle
+        self.didEnterThreeFingerDragLock = didEnterThreeFingerDragLock
+        self.didEndThreeFingerMergeCycle = didEndThreeFingerMergeCycle
     }
 }
 
@@ -75,11 +90,24 @@ public final class GestureStateMachine: @unchecked Sendable {
 
         // 所有手指离开触控板：结算轻触（Tap）并重置周期
         if count == 0 {
-            let emptySnapshot = ActiveTouchSnapshot(timestamp: frame.timestamp, activePoints: [])
+            let emptySnapshot = ActiveTouchSnapshot(
+                timestamp: frame.timestamp,
+                activePoints: [],
+                isTipTapInteractionActive: false,
+                isThreeFingerMergeInteractionActive: false
+            )
             latestSnapshot = emptySnapshot
+            let endedTipTapCycle = hasTriggeredTipTapInCycle
+            let endedMergeCycle = hasTriggeredMerge
             let tapGesture = evaluateTapOnRelease(releaseTimestamp: frame.timestamp)
             resetCycleStateOnly()
-            return StateMachineStepResult(triggeredGesture: tapGesture, snapshot: emptySnapshot)
+            return StateMachineStepResult(
+                triggeredGesture: tapGesture,
+                snapshot: emptySnapshot,
+                didEndTipTapCycle: endedTipTapCycle,
+                didEnterThreeFingerDragLock: false,
+                didEndThreeFingerMergeCycle: endedMergeCycle
+            )
         }
 
         // 新触摸周期开始
@@ -107,6 +135,8 @@ public final class GestureStateMachine: @unchecked Sendable {
 
         // 三指合并（Pinch / Merge）与系统三指拖拽互斥判定
         var triggered: GestureKind? = nil
+        var didEnterDragLock = false
+        var isThreeFingerMergeConverging = false
         if count == 3 {
             let metrics = spreadMetrics(of: activePoints)
             if let startRadius = mergeStartRadius, let startCentroid = mergeStartCentroid {
@@ -120,6 +150,22 @@ public final class GestureStateMachine: @unchecked Sendable {
                    centroidShift >= thresholds.dragLockCentroidThreshold,
                    radiusRatio > thresholds.dragLockMinRadiusRatio {
                     isThreeFingerDragging = true
+                    didEnterDragLock = true
+                }
+
+                let contraction = startRadius - metrics.radius
+                let isConvergenceDominant = !thresholds.enableThreeFingerDragProtection
+                    || centroidShift <= 0.03
+                    || (contraction / max(centroidShift, 0.0001)) >= thresholds.mergeMinConvergenceRatio
+                let convergeThreshold = min(0.82, thresholds.dragLockMinRadiusRatio)
+
+                // 明确向内收缩信号（数学上与 dragLockMinRadiusRatio 严格互斥，避免误伤正常平行拖拽）
+                if !isThreeFingerDragging,
+                   !wasPhysicalClickConsumed,
+                   startRadius >= thresholds.mergeMinStartRadius,
+                   radiusRatio <= convergeThreshold,
+                   isConvergenceDominant {
+                    isThreeFingerMergeConverging = true
                 }
 
                 // 防线 2：未进入拖拽锁定时，校验收缩幅度及相对平移主导比
@@ -127,15 +173,10 @@ public final class GestureStateMachine: @unchecked Sendable {
                    !hasTriggeredMerge,
                    !wasPhysicalClickConsumed,
                    startRadius >= thresholds.mergeMinStartRadius,
-                   radiusRatio < thresholds.mergeRatioThreshold {
-                    let contraction = startRadius - metrics.radius
-                    let isConvergenceDominant = !thresholds.enableThreeFingerDragProtection
-                        || centroidShift <= 0.03
-                        || (contraction / max(centroidShift, 0.0001)) >= thresholds.mergeMinConvergenceRatio
-                    if isConvergenceDominant {
-                        hasTriggeredMerge = true
-                        triggered = .threeFingerMerge
-                    }
+                   radiusRatio < thresholds.mergeRatioThreshold,
+                   isConvergenceDominant {
+                    hasTriggeredMerge = true
+                    triggered = .threeFingerMerge
                 }
             } else if metrics.radius >= thresholds.mergeMinStartRadius {
                 mergeStartRadius = metrics.radius
@@ -152,12 +193,22 @@ public final class GestureStateMachine: @unchecked Sendable {
             triggered = tipTapTriggered
         }
 
+        let tipTapActive = (tipTapCandidate != nil) || hasTriggeredTipTapInCycle
+        let mergeInteractionActive = !isThreeFingerDragging && !wasPhysicalClickConsumed && (hasTriggeredMerge || isThreeFingerMergeConverging)
         let snapshot = ActiveTouchSnapshot(
             timestamp: frame.timestamp,
-            activePoints: activePoints
+            activePoints: activePoints,
+            isTipTapInteractionActive: tipTapActive,
+            isThreeFingerMergeInteractionActive: mergeInteractionActive
         )
         latestSnapshot = snapshot
-        return StateMachineStepResult(triggeredGesture: triggered, snapshot: snapshot)
+        return StateMachineStepResult(
+            triggeredGesture: triggered,
+            snapshot: snapshot,
+            didEndTipTapCycle: false,
+            didEnterThreeFingerDragLock: didEnterDragLock,
+            didEndThreeFingerMergeCycle: false
+        )
     }
 
     private func evaluateTipTap(activePoints: [TouchPoint], timestamp: Double) -> GestureKind? {

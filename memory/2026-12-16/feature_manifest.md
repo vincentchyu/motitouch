@@ -26,9 +26,9 @@
 - **应用专属规则配置（`AppState.swift` + `SettingsView.swift`）**：
   - `AppState` 新增 `setAppRuleOverride(id:gesture:action:)` 支持按应用单手势覆盖或清除回退全局。
   - `AppRulesTabView` 升级为「从常用预设添加」一键添加（Safari / 访达 / Chrome / VS Code）+ 可展开卡片 `AppRuleCardView`：修复开关标签远距排版引发的“显示全部禁用”误解，展示清晰状态胶囊（全部禁用 / 已单独覆盖 N 项 / 跟随全局），展开后可逐项配置「跟随全局」或覆盖指定手势。
-- **事件注入修饰键隔离与伴生点击抑制（`ActionDispatcher.swift` + `ClickEventSequencer.swift` + `EventTapInterceptor.swift`）**：
-  - 将 `postMiddleClick` 与 `postKeyCombo` 的 `CGEventSource` 从 `.combinedSessionState` 改为 `.privateState`，并在 `keyUp` 清空 `flags = []`，防止注入 `⇧⌘[` / `⇧⌘]` 等组合键后 `Shift` 修饰状态残留到全局会话。
-  - 在 `ClickEventSequencer` 新增 `tipTapClickSuppressionSeconds`（`200ms`）与 `recordTipTapTriggered(at:)`，当 `MultitouchDeviceManager` 触发有效 TipTap 手势时同步通知 `EventTapInterceptor.notifyTipTapTriggered()`，完整吞掉系统「轻点来点按（`Clicking = 1`）」合成的伴生左键点击（按下/拖动/抬起），且不触发 `.markPhysicalClickConsumed` 以保障连续轻触体验。
+- **多屏防误杀与 HUD 绝对居中（`ActionDispatcher.swift` + `GestureHUDController.swift`）**：
+  - 将 `GestureHUDController` 面板设为固定宽高（`560×112`）且内部 SwiftUI 居中对齐，消除 `NSHostingView.fittingSize` 布局时序导致的位置左右漂移。
+  - 新增 `MotiTouchConfig.focusHoveredWindowBeforeAction`（默认开启，向后兼容）：在后台派发队列内通过 `AXUIElementCopyElementAtPosition` 探测鼠标所在真实应用窗口（自动排除桌面壁纸、Dock 与菜单栏），按需置顶窗口、激活应用并依据该应用规则裁决与派发，避免未点击时跨屏误杀其他屏幕软件。
 - **轻触视觉 HUD（`GestureModels.swift` + `GestureHUDController.swift` + `ActionDispatcher.swift` + `AppState.swift` + `SettingsView.swift`）**：
   - 在 `MotiTouchConfig` 新增 `isVisualHUDEnabled` 开关（默认 `true`，向后兼容旧 JSON）。
   - `ActionDispatcher.dispatchIfActive` 先同步回调通知上层展示 HUD，再异步向 `dispatchQueue`/`fullScreenQueue` 派发操作，消除提示滞后。

@@ -1,5 +1,11 @@
 # 记忆索引
 
+## 2026-12-17
+
+- **日期**: 2026-12-17
+    - **聚合摘要**: 修复单指锚定左右轻触（TipTap）伴生文字选中与右键菜单误触，并新增「五指点按（物理按压）」手势默认直接退出应用（`NSRunningApplication.terminate()`，非 `⌘Q`）：`ActiveTouchSnapshot` 暴露 `isTipTapInteractionActive` 与 `didEndTipTapCycle`，`ClickEventSequencer` 拆分左右键独立配对吞噬并新增五指点按即时拦截与共享 120ms 防抖，`ActionDispatcher` 接入安全优雅退出（排除自身与 Finder），设置页与 HUD 同步支持。
+    - **特性清单**: [feature_manifest.md](./memory/2026-12-17/feature_manifest.md)
+
 ## 2026-12-16
 
 - **日期**: 2026-12-16

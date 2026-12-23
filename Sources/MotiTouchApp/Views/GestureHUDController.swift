@@ -35,6 +35,15 @@ struct GestureHUDPayload: Equatable, Sendable {
                 repeatCount: 1,
                 actionKey: "toggleFullScreen.\(simFlag)"
             )
+        case .terminateApp:
+            return GestureHUDPayload(
+                symbolName: "power",
+                title: "退出应用",
+                shortcutBadge: nil,
+                isSimulated: isSimulated,
+                repeatCount: 1,
+                actionKey: "terminateApp.\(simFlag)"
+            )
         case .keyCombo(let combo):
             let (symbol, title) = presentation(for: combo)
             return GestureHUDPayload(
@@ -120,6 +129,7 @@ private struct GestureHUDView: View {
         .padding(.horizontal, 28)
         .padding(.top, 24)
         .padding(.bottom, 32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
 
     private var scaleFactor: CGFloat {
@@ -247,9 +257,12 @@ public final class GestureHUDController {
         return view
     }()
 
+    private static let hudPanelWidth: CGFloat = 560
+    private static let hudPanelHeight: CGFloat = 112
+
     private lazy var panel: NonActivatingHUDPanel = {
         let panel = NonActivatingHUDPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 260, height: 96),
+            contentRect: NSRect(x: 0, y: 0, width: Self.hudPanelWidth, height: Self.hudPanelHeight),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -322,9 +335,6 @@ public final class GestureHUDController {
     }
 
     private func positionPanelOnActiveScreen() {
-        hostingView.invalidateIntrinsicContentSize()
-        hostingView.layoutSubtreeIfNeeded()
-        let size = hostingView.fittingSize
         let mouseLocation = NSEvent.mouseLocation
         let targetScreen = NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) })
             ?? NSScreen.main
@@ -332,10 +342,12 @@ public final class GestureHUDController {
 
         guard let screen = targetScreen else { return }
         let visibleFrame = screen.visibleFrame
-        let originX = visibleFrame.midX - size.width / 2.0
+        let panelWidth = min(Self.hudPanelWidth, visibleFrame.width)
+        let panelHeight = Self.hudPanelHeight
+        let originX = visibleFrame.midX - panelWidth / 2.0
         // 位于 Dock/底部安全区上方黄金余光区（13% 高度，限制在 96–148pt），再减去 32pt 底部阴影边距
         let bottomOffset = max(96.0, min(148.0, visibleFrame.height * 0.13))
         let originY = visibleFrame.minY + bottomOffset - 32.0
-        panel.setFrame(NSRect(x: originX, y: originY, width: size.width, height: size.height), display: true)
+        panel.setFrame(NSRect(x: originX, y: originY, width: panelWidth, height: panelHeight), display: true)
     }
 }

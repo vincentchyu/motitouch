@@ -52,6 +52,7 @@ private struct GesturesTabView: View {
                 Toggle("启用全局手势引擎", isOn: $appState.config.isEnabled)
                 Toggle("触发手势时显示轻触视觉 HUD", isOn: $appState.config.isVisualHUDEnabled)
                     .accessibilityIdentifier(MotiAccessibilityID.visualHUDToggle)
+                Toggle("多屏防误杀：手势自动聚焦鼠标所在窗口", isOn: $appState.config.focusHoveredWindowBeforeAction)
                 LabeledContent("最近触发") {
                     Text(appState.lastTriggeredDescription)
                         .foregroundStyle(.secondary)
@@ -95,6 +96,7 @@ private enum GestureActionPreset: String, CaseIterable, Identifiable, Hashable {
     case navigateBack = "后退 / 上一层 (⌘[)"
     case navigateForward = "前进 / 下一层 (⌘])"
     case toggleFullScreen = "进入 / 退出全屏"
+    case terminateApp = "直接退出应用（非 ⌘Q）"
     case quitApp = "退出应用 (⌘Q)"
 
     var id: String { rawValue }
@@ -111,6 +113,7 @@ private enum GestureActionPreset: String, CaseIterable, Identifiable, Hashable {
         case .navigateBack: return .keyCombo(.navigateBack)
         case .navigateForward: return .keyCombo(.navigateForward)
         case .toggleFullScreen: return .toggleFullScreen
+        case .terminateApp: return .terminateApp
         case .quitApp: return .keyCombo(.quitApp)
         }
     }
@@ -120,6 +123,7 @@ private enum GestureActionPreset: String, CaseIterable, Identifiable, Hashable {
         case .none: return .none
         case .middleClick: return .middleClick
         case .toggleFullScreen: return .toggleFullScreen
+        case .terminateApp: return .terminateApp
         case .keyCombo(let combo):
             return GestureActionPreset.allCases.first(where: { $0.action == .keyCombo(combo) }) ?? .closeTab
         }

@@ -58,7 +58,10 @@ public final class MultiDeviceGestureEngine: @unchecked Sendable {
 
         return StateMachineStepResult(
             triggeredGesture: step.triggeredGesture,
-            snapshot: publishedSnapshot
+            snapshot: publishedSnapshot,
+            didEndTipTapCycle: step.didEndTipTapCycle,
+            didEnterThreeFingerDragLock: step.didEnterThreeFingerDragLock,
+            didEndThreeFingerMergeCycle: step.didEndThreeFingerMergeCycle
         )
     }
 

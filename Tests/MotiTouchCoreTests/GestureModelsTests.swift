@@ -3,7 +3,7 @@ import XCTest
 final class GestureModelsTests: XCTestCase {
     func testGestureKindMetadataCoverage() {
         let ids = Set(GestureKind.allCases.map(\.id))
-        XCTAssertEqual(ids.count, 6)
+        XCTAssertEqual(ids.count, 7)
         for kind in GestureKind.allCases {
             XCTAssertFalse(kind.title.isEmpty)
             XCTAssertFalse(kind.subtitle.isEmpty)
@@ -11,11 +11,14 @@ final class GestureModelsTests: XCTestCase {
         XCTAssertEqual(GestureKind.fourFingerTap.doubleTapCounterpart, .fourFingerDoubleTap)
         XCTAssertNil(GestureKind.tipTapLeft.doubleTapCounterpart)
         XCTAssertNil(GestureKind.tipTapRight.doubleTapCounterpart)
+        XCTAssertNil(GestureKind.fiveFingerClick.doubleTapCounterpart)
 
         let defaults = MotiTouchConfig.default
         XCTAssertTrue(defaults.isVisualHUDEnabled)
+        XCTAssertTrue(defaults.focusHoveredWindowBeforeAction)
         XCTAssertEqual(defaults.actions[.tipTapLeft], .keyCombo(.navigateBack))
         XCTAssertEqual(defaults.actions[.tipTapRight], .keyCombo(.navigateForward))
+        XCTAssertEqual(defaults.actions[.fiveFingerClick], .terminateApp)
     }
 
     func testDoubleTapGesturesAreDisabledByDefaultAndCanBeMapped() {
@@ -42,12 +45,15 @@ final class GestureModelsTests: XCTestCase {
         XCTAssertEqual(decoded, legacy)
         XCTAssertEqual(decoded.resolvedAction(for: .fourFingerClick, frontmostBundleID: nil), .keyCombo(.refreshPage))
 
-        // 验证缺少 isVisualHUDEnabled 字段的旧版配置 JSON 解码后默认开启视觉 HUD
+        // 验证缺少 isVisualHUDEnabled / focusHoveredWindowBeforeAction 字段的旧版配置 JSON 解码后默认开启
         let strippedJSON = json
             .replacingOccurrences(of: ",\"isVisualHUDEnabled\":true", with: "")
             .replacingOccurrences(of: "\"isVisualHUDEnabled\":true,", with: "")
-        let legacyWithoutHUD = try JSONDecoder().decode(MotiTouchConfig.self, from: Data(strippedJSON.utf8))
-        XCTAssertTrue(legacyWithoutHUD.isVisualHUDEnabled)
+            .replacingOccurrences(of: ",\"focusHoveredWindowBeforeAction\":true", with: "")
+            .replacingOccurrences(of: "\"focusHoveredWindowBeforeAction\":true,", with: "")
+        let legacyWithoutNewFlags = try JSONDecoder().decode(MotiTouchConfig.self, from: Data(strippedJSON.utf8))
+        XCTAssertTrue(legacyWithoutNewFlags.isVisualHUDEnabled)
+        XCTAssertTrue(legacyWithoutNewFlags.focusHoveredWindowBeforeAction)
     }
 
     func testLegacyFullScreenKeyComboNormalizedAndAppRuleIgnoresRemovedGestures() throws {
@@ -106,9 +112,24 @@ final class GestureModelsTests: XCTestCase {
         XCTAssertTrue(systemFullScreen.isActive)
         XCTAssertEqual(systemFullScreen.displayName, "进入 / 退出全屏")
 
+        let terminateApp = GestureAction.terminateApp
+        XCTAssertTrue(terminateApp.isActive)
+        XCTAssertEqual(terminateApp.displayName, "直接退出应用")
+
         let fullScreen = GestureAction.keyCombo(.toggleFullScreen)
         XCTAssertTrue(fullScreen.isActive)
         XCTAssertEqual(fullScreen.displayName, "快捷键 ⌃⌘F")
+    }
+
+    func testTerminateAppRoundTripAndUnknownActionFallback() throws {
+        let encoded = try JSONEncoder().encode(GestureAction.terminateApp)
+        let decoded = try JSONDecoder().decode(GestureAction.self, from: encoded)
+        XCTAssertEqual(decoded, .terminateApp)
+
+        // 模拟已移除旧动作（例如 openLaunchpad）的 JSON，解码时必须安全回退为 .none
+        let unknownJSON = Data("{\"openLaunchpad\":{}}".utf8)
+        let fallback = try JSONDecoder().decode(GestureAction.self, from: unknownJSON)
+        XCTAssertEqual(fallback, .none)
     }
 
     func testLegacyThresholdsJSONDecodesWithDefaults() throws {
@@ -194,5 +215,41 @@ final class GestureModelsTests: XCTestCase {
         ]
         let snapshot = ActiveTouchSnapshot(timestamp: 1.0, activePoints: points)
         XCTAssertEqual(snapshot.activeCount, 3)
+    }
+
+    func testGestureActionEmptyObjectDecodesAsNoneAndAllCasesRoundTrip() throws {
+        // 空 JSON 对象解码为 .none，避免异常持久化数据导致整体失败
+        let emptyObject = Data("{}".utf8)
+        let decodedEmpty = try JSONDecoder().decode(GestureAction.self, from: emptyObject)
+        XCTAssertEqual(decodedEmpty, .none)
+
+        // 全量枚举往返编解码一致性
+        let allActions: [GestureAction] = [
+            .none,
+            .middleClick,
+            .toggleFullScreen,
+            .terminateApp,
+            .keyCombo(.closeTab)
+        ]
+        for action in allActions {
+            let encoded = try JSONEncoder().encode(action)
+            let decoded = try JSONDecoder().decode(GestureAction.self, from: encoded)
+            XCTAssertEqual(decoded, action)
+        }
+
+        // fiveFingerClick 在全局、应用覆盖、全禁用规则下的裁决分支
+        var config = MotiTouchConfig.default
+        config.appRules = [
+            AppGestureRule(bundleIdentifier: "com.disabled.five", appName: "DisabledFive", isDisabledAll: true),
+            AppGestureRule(
+                bundleIdentifier: "com.override.five",
+                appName: "OverrideFive",
+                isDisabledAll: false,
+                overrides: [.fiveFingerClick: .keyCombo(.refreshPage)]
+            )
+        ]
+        XCTAssertEqual(config.resolvedAction(for: .fiveFingerClick, frontmostBundleID: nil), .terminateApp)
+        XCTAssertEqual(config.resolvedAction(for: .fiveFingerClick, frontmostBundleID: "com.disabled.five"), .none)
+        XCTAssertEqual(config.resolvedAction(for: .fiveFingerClick, frontmostBundleID: "com.override.five"), .keyCombo(.refreshPage))
     }
 }

@@ -63,13 +63,29 @@ public struct TouchFrame: Sendable, Equatable {
 public struct ActiveTouchSnapshot: Sendable, Equatable {
     public let timestamp: Double
     public let activePoints: [TouchPoint]
+    /// 当前是否正处于 TipTap 候选期或连击未离板周期内（供事件拦截器事前抑制伴生左右键点击）
+    public let isTipTapInteractionActive: Bool
+    /// 当前是否处于三指合拢收缩期或已触发三指合并的周期内（供事件拦截器事前抑制伴生左键拖拽）
+    public let isThreeFingerMergeInteractionActive: Bool
 
     public var activeCount: Int { activePoints.count }
 
-    public static let empty = ActiveTouchSnapshot(timestamp: 0, activePoints: [])
+    public static let empty = ActiveTouchSnapshot(
+        timestamp: 0,
+        activePoints: [],
+        isTipTapInteractionActive: false,
+        isThreeFingerMergeInteractionActive: false
+    )
 
-    public init(timestamp: Double, activePoints: [TouchPoint]) {
+    public init(
+        timestamp: Double,
+        activePoints: [TouchPoint],
+        isTipTapInteractionActive: Bool = false,
+        isThreeFingerMergeInteractionActive: Bool = false
+    ) {
         self.timestamp = timestamp
         self.activePoints = activePoints
+        self.isTipTapInteractionActive = isTipTapInteractionActive
+        self.isThreeFingerMergeInteractionActive = isThreeFingerMergeInteractionActive
     }
 }

@@ -2,10 +2,10 @@ import CoreGraphics
 import Foundation
 import os
 
-/// 四指物理点按拦截器（CGEventTap）
+/// 四指 / 五指物理点按拦截器（CGEventTap）
 ///
 /// 1. CGEventTap 运行在独立高优先级线程的 RunLoop，不受主线程 UI 卡顿影响；
-/// 2. 四指按下时即时拦截：系统没有四指拖拽，无需暂扣、无需等待震动回馈；
+/// 2. 四指 / 五指按下时即时拦截：系统没有四指/五指拖拽，无需暂扣、无需等待震动回馈；
 /// 3. 按下/拖动/抬起的吞噬时序统一交由纯值 `ClickEventSequencer` 编排。
 public final class EventTapInterceptor: @unchecked Sendable {
     public typealias SnapshotProvider = @Sendable () -> ActiveTouchSnapshot
@@ -52,11 +52,35 @@ public final class EventTapInterceptor: @unchecked Sendable {
         stateLock.withLock { $0.isRunning }
     }
 
-    /// 通知事件拦截器刚刚触发了一次有效 TipTap 手势，开启短暂的伴生左键点击抑制窗口
+    /// 通知事件拦截器刚刚触发了一次有效 TipTap 手势，开启短暂的伴生左右键点击抑制窗口
     public func notifyTipTapTriggered() {
         let now = ProcessInfo.processInfo.systemUptime
         stateLock.withLock {
             $0.sequencer.recordTipTapTriggered(at: now)
+        }
+    }
+
+    /// 通知事件拦截器 TipTap 触摸周期已结束（全部抬指），开启尾帧伴生点击抑制窗口
+    public func notifyTipTapCycleEnded() {
+        let now = ProcessInfo.processInfo.systemUptime
+        stateLock.withLock {
+            $0.sequencer.recordTipTapCycleEnded(at: now)
+        }
+    }
+
+    /// 通知事件拦截器刚刚触发了一次有效三指合并手势，开启短暂的伴生左键拖拽抑制窗口
+    public func notifyThreeFingerMergeTriggered() {
+        let now = ProcessInfo.processInfo.systemUptime
+        stateLock.withLock {
+            $0.sequencer.recordThreeFingerMergeTriggered(at: now)
+        }
+    }
+
+    /// 通知事件拦截器三指合并触摸周期已结束（全部抬指），开启尾帧伴生左键抑制窗口
+    public func notifyThreeFingerMergeCycleEnded() {
+        let now = ProcessInfo.processInfo.systemUptime
+        stateLock.withLock {
+            $0.sequencer.recordThreeFingerMergeCycleEnded(at: now)
         }
     }
 
@@ -68,6 +92,9 @@ public final class EventTapInterceptor: @unchecked Sendable {
         let mask = (UInt64(1) << CGEventType.leftMouseDown.rawValue)
             | (UInt64(1) << CGEventType.leftMouseUp.rawValue)
             | (UInt64(1) << CGEventType.leftMouseDragged.rawValue)
+            | (UInt64(1) << CGEventType.rightMouseDown.rawValue)
+            | (UInt64(1) << CGEventType.rightMouseUp.rawValue)
+            | (UInt64(1) << CGEventType.rightMouseDragged.rawValue)
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
 
         guard let tap = CGEvent.tapCreate(
@@ -184,19 +211,34 @@ public final class EventTapInterceptor: @unchecked Sendable {
         switch type {
         case .leftMouseDown:
             let snapshot = snapshotProvider()
-            let actionIsActive = actionDispatcher.resolvedAction(for: .fourFingerClick).isActive
-            effects = stateLock.withLock {
-                $0.sequencer.handleMouseDown(
+            let fourFingerClickActive = actionDispatcher.resolvedAction(for: .fourFingerClick).isActive
+            let fiveFingerClickActive = actionDispatcher.resolvedAction(for: .fiveFingerClick).isActive
+            let tipTapActionActive = actionDispatcher.isTipTapEnabledInCurrentContext()
+            let threeFingerMergeActionActive = actionDispatcher.isThreeFingerMergeEnabledInCurrentContext()
+            let (decisionEffects, swallowReason) = stateLock.withLock { state -> ([ClickEffect], LeftPressSuppressionReason?) in
+                let result = state.sequencer.handleMouseDown(
                     activeFingerCount: snapshot.activeCount,
-                    actionIsActive: actionIsActive,
+                    actionIsActive: fourFingerClickActive,
+                    fiveFingerClickActive: fiveFingerClickActive,
+                    tipTapInteractionActive: snapshot.isTipTapInteractionActive,
+                    tipTapActionActive: tipTapActionActive,
+                    threeFingerMergeInteractionActive: snapshot.isThreeFingerMergeInteractionActive,
+                    threeFingerMergeActionActive: threeFingerMergeActionActive,
                     now: now
                 )
+                return (result, state.sequencer.lastLeftSwallowReason)
             }
+            effects = decisionEffects
             if effects.contains(.swallowOriginal) {
-                if effects.contains(.markPhysicalClickConsumed) {
-                    emitDebug("拦截 4指物理按压 [fingers=\(snapshot.activeCount)]")
-                } else {
-                    emitDebug("抑制 TipTap 伴生左键点击 [fingers=\(snapshot.activeCount)]")
+                switch swallowReason {
+                case .physicalClick:
+                    emitDebug("拦截 \(snapshot.activeCount)指物理按压 [fingers=\(snapshot.activeCount)]")
+                case .tipTap:
+                    emitDebug("抑制 TipTap 伴生左键点击 [fingers=\(snapshot.activeCount) active=\(snapshot.isTipTapInteractionActive ? 1 : 0)]")
+                case .threeFingerMerge:
+                    emitDebug("抑制三指合并伴生左键拖拽 [fingers=\(snapshot.activeCount) mergeActive=\(snapshot.isThreeFingerMergeInteractionActive ? 1 : 0)]")
+                case nil:
+                    break
                 }
             }
 
@@ -205,6 +247,26 @@ public final class EventTapInterceptor: @unchecked Sendable {
 
         case .leftMouseUp:
             effects = stateLock.withLock { $0.sequencer.handleMouseUp() }
+
+        case .rightMouseDown:
+            let snapshot = snapshotProvider()
+            let tipTapActionActive = actionDispatcher.isTipTapEnabledInCurrentContext()
+            effects = stateLock.withLock {
+                $0.sequencer.handleRightMouseDown(
+                    tipTapInteractionActive: snapshot.isTipTapInteractionActive,
+                    tipTapActionActive: tipTapActionActive,
+                    now: now
+                )
+            }
+            if effects.contains(.swallowOriginal) {
+                emitDebug("抑制 TipTap 伴生右键点击 [fingers=\(snapshot.activeCount) active=\(snapshot.isTipTapInteractionActive ? 1 : 0)]")
+            }
+
+        case .rightMouseDragged:
+            effects = stateLock.withLock { $0.sequencer.handleRightMouseDragged() }
+
+        case .rightMouseUp:
+            effects = stateLock.withLock { $0.sequencer.handleRightMouseUp() }
 
         default:
             return Unmanaged.passUnretained(event)

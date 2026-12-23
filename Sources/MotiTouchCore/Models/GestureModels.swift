@@ -8,6 +8,7 @@ public enum GestureKind: String, CaseIterable, Identifiable, Sendable, Codable {
     case fourFingerTap
     case fourFingerDoubleTap
     case fourFingerClick
+    case fiveFingerClick
 
     public var id: String { rawValue }
 
@@ -20,6 +21,7 @@ public enum GestureKind: String, CaseIterable, Identifiable, Sendable, Codable {
         case .fourFingerTap: return "四指轻触（Tap）"
         case .fourFingerDoubleTap: return "四指快速轻触两次"
         case .fourFingerClick: return "四指点按（物理按压）"
+        case .fiveFingerClick: return "五指点按（物理按压）"
         }
     }
 
@@ -32,6 +34,7 @@ public enum GestureKind: String, CaseIterable, Identifiable, Sendable, Codable {
         case .fourFingerTap: return "四指轻碰触控板后快速抬起（<180ms）"
         case .fourFingerDoubleTap: return "两次四指轻触，间隔不超过 350ms；启用后单击会等待判定"
         case .fourFingerClick: return "四指同时物理按下触控板并吞掉原左键点击"
+        case .fiveFingerClick: return "五指同时物理按下触控板并吞掉原左键点击，指向性极高"
         }
     }
 
@@ -116,12 +119,71 @@ public struct KeyCombo: Sendable, Codable, Equatable, Hashable {
     public static let toggleFullScreen = KeyCombo(keyCode: 3, keyLabel: "F", modifiers: [.control, .command])
 }
 
-/// 手势触发后的映射动作
+/// 手势触发后的映射动作（解码时对已移除的旧动作容错回退为 `.none`，避免整份配置作废）
 public enum GestureAction: Sendable, Codable, Equatable, Hashable {
     case none
     case middleClick
     case toggleFullScreen
+    case terminateApp
     case keyCombo(KeyCombo)
+
+    private enum CodingKeys: String, CodingKey {
+        case none, middleClick, toggleFullScreen, terminateApp, keyCombo
+    }
+
+    private enum KeyComboPayloadKeys: String, CodingKey {
+        case _0
+    }
+
+    private struct UnknownCodingKey: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let rawContainer = try decoder.container(keyedBy: UnknownCodingKey.self)
+        guard let firstKey = rawContainer.allKeys.first else {
+            self = .none
+            return
+        }
+        switch firstKey.stringValue {
+        case CodingKeys.none.rawValue:
+            self = .none
+        case CodingKeys.middleClick.rawValue:
+            self = .middleClick
+        case CodingKeys.toggleFullScreen.rawValue:
+            self = .toggleFullScreen
+        case CodingKeys.terminateApp.rawValue:
+            self = .terminateApp
+        case CodingKeys.keyCombo.rawValue:
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            let nested = try container.nestedContainer(keyedBy: KeyComboPayloadKeys.self, forKey: .keyCombo)
+            let combo = try nested.decode(KeyCombo.self, forKey: ._0)
+            self = (combo == .toggleFullScreen) ? .toggleFullScreen : .keyCombo(combo)
+        default:
+            // 兼容已移除的旧动作（如 openLaunchpad）
+            self = .none
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .none:
+            _ = container.nestedContainer(keyedBy: UnknownCodingKey.self, forKey: .none)
+        case .middleClick:
+            _ = container.nestedContainer(keyedBy: UnknownCodingKey.self, forKey: .middleClick)
+        case .toggleFullScreen:
+            _ = container.nestedContainer(keyedBy: UnknownCodingKey.self, forKey: .toggleFullScreen)
+        case .terminateApp:
+            _ = container.nestedContainer(keyedBy: UnknownCodingKey.self, forKey: .terminateApp)
+        case .keyCombo(let combo):
+            var nested = container.nestedContainer(keyedBy: KeyComboPayloadKeys.self, forKey: .keyCombo)
+            try nested.encode(combo, forKey: ._0)
+        }
+    }
 
     public var displayName: String {
         switch self {
@@ -131,6 +193,8 @@ public enum GestureAction: Sendable, Codable, Equatable, Hashable {
             return "鼠标中键点击"
         case .toggleFullScreen:
             return "进入 / 退出全屏"
+        case .terminateApp:
+            return "直接退出应用"
         case .keyCombo(let combo):
             return "快捷键 \(combo.displayString)"
         }
@@ -316,9 +380,11 @@ public struct MotiTouchConfig: Sendable, Codable, Equatable {
     public var appRules: [AppGestureRule]
     /// 是否在触发有效手势时显示轻触视觉 HUD（默认开启）
     public var isVisualHUDEnabled: Bool
+    /// 多屏防误杀：派发手势前自动聚焦鼠标指针所在窗口（默认开启）
+    public var focusHoveredWindowBeforeAction: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case isEnabled, actions, thresholds, appRules, isVisualHUDEnabled
+        case isEnabled, actions, thresholds, appRules, isVisualHUDEnabled, focusHoveredWindowBeforeAction
     }
 
     public init(from decoder: Decoder) throws {
@@ -328,6 +394,7 @@ public struct MotiTouchConfig: Sendable, Codable, Equatable {
         thresholds = try container.decode(GestureThresholds.self, forKey: .thresholds)
         appRules = try container.decode([AppGestureRule].self, forKey: .appRules)
         isVisualHUDEnabled = try container.decodeIfPresent(Bool.self, forKey: .isVisualHUDEnabled) ?? true
+        focusHoveredWindowBeforeAction = try container.decodeIfPresent(Bool.self, forKey: .focusHoveredWindowBeforeAction) ?? true
     }
 
     public static let `default` = MotiTouchConfig(
@@ -338,11 +405,13 @@ public struct MotiTouchConfig: Sendable, Codable, Equatable {
             .tipTapRight: .keyCombo(.navigateForward),
             .fourFingerTap: .none,
             .fourFingerDoubleTap: .none,
-            .fourFingerClick: .none
+            .fourFingerClick: .none,
+            .fiveFingerClick: .terminateApp
         ],
         thresholds: .default,
         appRules: [],
-        isVisualHUDEnabled: true
+        isVisualHUDEnabled: true,
+        focusHoveredWindowBeforeAction: true
     )
 
     public init(
@@ -350,13 +419,15 @@ public struct MotiTouchConfig: Sendable, Codable, Equatable {
         actions: GestureActionMap,
         thresholds: GestureThresholds,
         appRules: [AppGestureRule],
-        isVisualHUDEnabled: Bool = true
+        isVisualHUDEnabled: Bool = true,
+        focusHoveredWindowBeforeAction: Bool = true
     ) {
         self.isEnabled = isEnabled
         self.actions = actions
         self.thresholds = thresholds
         self.appRules = appRules
         self.isVisualHUDEnabled = isVisualHUDEnabled
+        self.focusHoveredWindowBeforeAction = focusHoveredWindowBeforeAction
     }
 
     /// 统一规则裁决：结合全局开关与前台应用规则计算最终动作

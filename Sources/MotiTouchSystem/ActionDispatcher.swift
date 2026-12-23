@@ -68,6 +68,46 @@ public final class ActionDispatcher: Sendable {
         return config.resolvedAction(for: gesture, frontmostBundleID: bundleID)
     }
 
+    /// 供热路径同步判断当前上下文（全局/前台应用或悬停多屏规则）是否启用了任一 TipTap 手势
+    public func isTipTapEnabledInCurrentContext() -> Bool {
+        let config = configLock.withLock { $0 }
+        guard config.isEnabled else { return false }
+
+        let bundleID = frontmostAppLock.withLock { $0.bundleID }
+        if config.resolvedAction(for: .tipTapLeft, frontmostBundleID: bundleID).isActive
+            || config.resolvedAction(for: .tipTapRight, frontmostBundleID: bundleID).isActive {
+            return true
+        }
+
+        if config.focusHoveredWindowBeforeAction {
+            return config.appRules.contains { rule in
+                !rule.isDisabledAll && (
+                    (rule.overrides[.tipTapLeft]?.isActive ?? false)
+                    || (rule.overrides[.tipTapRight]?.isActive ?? false)
+                )
+            }
+        }
+        return false
+    }
+
+    /// 供热路径同步判断当前上下文（全局/前台应用或悬停多屏规则）是否启用了三指合并手势
+    public func isThreeFingerMergeEnabledInCurrentContext() -> Bool {
+        let config = configLock.withLock { $0 }
+        guard config.isEnabled else { return false }
+
+        let bundleID = frontmostAppLock.withLock { $0.bundleID }
+        if config.resolvedAction(for: .threeFingerMerge, frontmostBundleID: bundleID).isActive {
+            return true
+        }
+
+        if config.focusHoveredWindowBeforeAction {
+            return config.appRules.contains { rule in
+                !rule.isDisabledAll && (rule.overrides[.threeFingerMerge]?.isActive ?? false)
+            }
+        }
+        return false
+    }
+
     /// 异步派发指定手势对应的动作；completion 参数二为 `isSimulated`（是否因演练模式屏蔽了真实发送）
     @discardableResult
     public func dispatchIfActive(gesture: GestureKind, completion: (@Sendable (GestureAction, Bool) -> Void)? = nil) -> Bool {
@@ -94,59 +134,105 @@ public final class ActionDispatcher: Sendable {
             appSnapshot = cachedSnapshot
         }
 
-        let action = config.resolvedAction(for: gesture, frontmostBundleID: appSnapshot.bundleID)
-        guard action.isActive else {
+        let shouldSimulate = dryRunEnabled && (appSnapshot.bundleID == selfBundleIdentifier)
+        let fallbackAction = config.resolvedAction(for: gesture, frontmostBundleID: appSnapshot.bundleID)
+        let hasAnyOverrideRule = config.isEnabled && !shouldSimulate && config.focusHoveredWindowBeforeAction
+            && config.appRules.contains { !$0.isDisabledAll && ($0.overrides[gesture]?.isActive ?? false) }
+
+        guard fallbackAction.isActive || hasAnyOverrideRule else {
             diagnosticLog.info(
                 "ActionDispatcher",
-                "跳过手势 \(gesture.title): enabled=\(config.isEnabled ? 1 : 0) app=\(appSnapshot.bundleID ?? "nil") resolved=\(action.displayName)"
+                "跳过手势 \(gesture.title): enabled=\(config.isEnabled ? 1 : 0) app=\(appSnapshot.bundleID ?? "nil") resolved=\(fallbackAction.displayName)"
             )
             return false
         }
 
-        let shouldSimulate = dryRunEnabled && (appSnapshot.bundleID == selfBundleIdentifier)
-        if !shouldSimulate && action == .toggleFullScreen {
-            let now = ProcessInfo.processInfo.systemUptime
-            let allowed = fullScreenCooldownLock.withLock { lastUptime -> Bool in
-                if now - lastUptime < Self.fullScreenCooldownSeconds {
-                    return false
-                }
-                lastUptime = now
-                return true
-            }
-            if !allowed {
-                diagnosticLog.info(
-                    "ActionDispatcher",
-                    "全屏过渡动画冷却中（<0.9s），忽略重复切换 app=\(appSnapshot.bundleID ?? "nil")"
-                )
-                return false
-            }
-        }
-        let targetQueue = (action == .toggleFullScreen) ? fullScreenQueue : dispatchQueue
+        let targetQueue = (fallbackAction == .toggleFullScreen) ? fullScreenQueue : dispatchQueue
         let logStore = diagnosticLog
 
-        // 优先回调视觉 HUD 等即时 UI 反馈，再异步投递事件，避免 HUD 滞后于动作生效
-        completion?(action, shouldSimulate)
-
-        targetQueue.async {
+        targetQueue.async { [self] in
             if shouldSimulate {
+                completion?(fallbackAction, true)
                 logStore.info(
                     "ActionDispatcher",
-                    "[模拟执行] \(gesture.title) → \(action.displayName) app=\(appSnapshot.bundleID ?? "nil")"
+                    "[模拟执行] \(gesture.title) → \(fallbackAction.displayName) app=\(appSnapshot.bundleID ?? "nil")"
                 )
-            } else {
-                let axTrusted = AXIsProcessTrusted()
-                logStore.info(
-                    "ActionDispatcher",
-                    "开始执行 \(gesture.title) → \(action.displayName) app=\(appSnapshot.bundleID ?? "nil") pid=\(appSnapshot.pid.map(String.init) ?? "nil") dryRun=\(dryRunEnabled ? 1 : 0) axTrusted=\(axTrusted ? 1 : 0)"
-                )
-                if !axTrusted {
-                    logStore.error(
-                        "ActionDispatcher",
-                        "辅助功能权限未就绪 (AXIsProcessTrusted=false)，系统可能会丢弃注入事件或拒绝 AX 全屏控制"
-                    )
-                }
-                Self.execute(action: action, frontmostPID: appSnapshot.pid, diagnosticLog: logStore)
+                return
             }
+
+            let axTrusted = AXIsProcessTrusted()
+            var effectiveBundleID = appSnapshot.bundleID
+            var effectivePID = appSnapshot.pid
+            var effectiveAction = fallbackAction
+            var hoveredTarget: HoveredWindowTarget?
+
+            if config.focusHoveredWindowBeforeAction, axTrusted {
+                if let hovered = Self.resolveHoveredWindowTarget(excludingSelfBundleID: selfBundleIdentifier) {
+                    hoveredTarget = hovered
+                    effectiveBundleID = hovered.bundleID
+                    effectivePID = hovered.pid
+                    effectiveAction = config.resolvedAction(for: gesture, frontmostBundleID: effectiveBundleID)
+                }
+            }
+
+            guard effectiveAction.isActive else {
+                logStore.info(
+                    "ActionDispatcher",
+                    "跳过手势 \(gesture.title): app=\(effectiveBundleID ?? "nil") resolved=\(effectiveAction.displayName)"
+                )
+                return
+            }
+
+            if effectiveAction == .toggleFullScreen {
+                let now = ProcessInfo.processInfo.systemUptime
+                let allowed = fullScreenCooldownLock.withLock { lastUptime -> Bool in
+                    if now - lastUptime < Self.fullScreenCooldownSeconds {
+                        return false
+                    }
+                    lastUptime = now
+                    return true
+                }
+                if !allowed {
+                    logStore.info(
+                        "ActionDispatcher",
+                        "全屏过渡动画冷却中（<0.9s），忽略重复切换 app=\(effectiveBundleID ?? "nil")"
+                    )
+                    return
+                }
+            }
+
+            // 回调视觉 HUD 等即时 UI 反馈
+            completion?(effectiveAction, false)
+
+            if let hovered = hoveredTarget, effectiveAction != .middleClick {
+                let switchedApp = hovered.pid != appSnapshot.pid
+                Self.focusWindowTarget(hovered, activateApp: switchedApp, diagnosticLog: logStore)
+                if switchedApp {
+                    let refreshedSnapshot = FrontmostAppSnapshot(bundleID: hovered.bundleID, pid: hovered.pid)
+                    frontmostAppLock.withLock {
+                        $0 = refreshedSnapshot
+                    }
+                    // 给 WindowServer 短暂时间完成焦点应用切换，确保后续合成快捷键精准送达目标窗口
+                    usleep(25_000)
+                }
+            }
+
+            logStore.info(
+                "ActionDispatcher",
+                "开始执行 \(gesture.title) → \(effectiveAction.displayName) app=\(effectiveBundleID ?? "nil") pid=\(effectivePID.map(String.init) ?? "nil") dryRun=0 axTrusted=\(axTrusted ? 1 : 0)"
+            )
+            if !axTrusted {
+                logStore.error(
+                    "ActionDispatcher",
+                    "辅助功能权限未就绪 (AXIsProcessTrusted=false)，系统可能会丢弃注入事件或拒绝 AX 全屏控制"
+                )
+            }
+            Self.execute(
+                action: effectiveAction,
+                frontmostPID: effectivePID,
+                selfBundleIdentifier: selfBundleIdentifier,
+                diagnosticLog: logStore
+            )
         }
         return true
     }
@@ -181,7 +267,94 @@ public final class ActionDispatcher: Sendable {
         }
     }
 
-    private static func execute(action: GestureAction, frontmostPID: pid_t?, diagnosticLog: DiagnosticLogStore) {
+    private struct HoveredWindowTarget {
+        let bundleID: String?
+        let pid: pid_t
+        let window: AXUIElement
+        let app: NSRunningApplication
+    }
+
+    /// 探测当前鼠标坐标（Quartz 全局坐标系）下所属的真实应用窗口，排除桌面壁纸、Dock 与菜单栏
+    private static func resolveHoveredWindowTarget(excludingSelfBundleID: String?) -> HoveredWindowTarget? {
+        guard let location = CGEvent(source: nil)?.location else { return nil }
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, axTimeoutSeconds)
+
+        var hitRef: AXUIElement?
+        let hitError = AXUIElementCopyElementAtPosition(systemWide, Float(location.x), Float(location.y), &hitRef)
+        guard hitError == .success, let hitElement = hitRef else { return nil }
+
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(hitElement, &pid) == .success, pid > 0 else { return nil }
+        guard let app = NSRunningApplication(processIdentifier: pid),
+              app.activationPolicy == .regular else {
+            return nil
+        }
+        if let selfBundle = excludingSelfBundleID, app.bundleIdentifier == selfBundle {
+            return nil
+        }
+
+        AXUIElementSetMessagingTimeout(hitElement, axTimeoutSeconds)
+        let windowElement: AXUIElement
+        var roleRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(hitElement, kAXRoleAttribute as CFString, &roleRef) == .success,
+           let role = roleRef as? String,
+           role == (kAXWindowRole as String) {
+            windowElement = hitElement
+        } else {
+            var winRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(hitElement, kAXWindowAttribute as CFString, &winRef) == .success,
+                  let winRef,
+                  CFGetTypeID(winRef) == AXUIElementGetTypeID() else {
+                // 没有关联真实窗口（例如 Finder 桌面壁纸或空白区域），不抢占焦点
+                return nil
+            }
+            windowElement = unsafeDowncast(winRef, to: AXUIElement.self)
+        }
+        AXUIElementSetMessagingTimeout(windowElement, axTimeoutSeconds)
+
+        return HoveredWindowTarget(
+            bundleID: app.bundleIdentifier,
+            pid: pid,
+            window: windowElement,
+            app: app
+        )
+    }
+
+    /// 将鼠标所在窗口置顶并按需激活所属应用，避免手势跨屏误杀未聚焦屏幕上的应用
+    private static func focusWindowTarget(
+        _ target: HoveredWindowTarget,
+        activateApp: Bool,
+        diagnosticLog: DiagnosticLogStore
+    ) {
+        let appElement = AXUIElementCreateApplication(target.pid)
+        AXUIElementSetMessagingTimeout(appElement, axTimeoutSeconds)
+        var focusedWindowRef: CFTypeRef?
+        let isSameFocusedWindow = AXUIElementCopyAttributeValue(
+            appElement,
+            kAXFocusedWindowAttribute as CFString,
+            &focusedWindowRef
+        ) == .success
+            && focusedWindowRef.map { CFEqual($0, target.window) } ?? false
+
+        if !isSameFocusedWindow {
+            _ = AXUIElementPerformAction(target.window, kAXRaiseAction as CFString)
+        }
+        if activateApp {
+            target.app.activate()
+            diagnosticLog.info(
+                "ActionDispatcher",
+                "多屏防误杀：已自动聚焦鼠标所在窗口 app=\(target.bundleID ?? "nil") pid=\(target.pid)"
+            )
+        }
+    }
+
+    private static func execute(
+        action: GestureAction,
+        frontmostPID: pid_t?,
+        selfBundleIdentifier: String?,
+        diagnosticLog: DiagnosticLogStore
+    ) {
         switch action {
         case .none:
             break
@@ -189,9 +362,44 @@ public final class ActionDispatcher: Sendable {
             postMiddleClick(diagnosticLog: diagnosticLog)
         case .toggleFullScreen:
             toggleFullScreenForFrontmostWindow(pid: frontmostPID, diagnosticLog: diagnosticLog)
+        case .terminateApp:
+            terminateApplication(
+                pid: frontmostPID,
+                selfBundleIdentifier: selfBundleIdentifier,
+                diagnosticLog: diagnosticLog
+            )
         case .keyCombo(let combo):
             postKeyCombo(combo, diagnosticLog: diagnosticLog)
         }
+    }
+
+    /// 通过标准 AppleEvent（`NSRunningApplication.terminate()`）优雅退出目标应用，
+    /// 仅对普通前台图形应用（`.regular`）生效，并显式排除 MotiTouch 自身与 Finder。
+    private static func terminateApplication(
+        pid: pid_t?,
+        selfBundleIdentifier: String?,
+        diagnosticLog: DiagnosticLogStore
+    ) {
+        guard let pid, let app = NSRunningApplication(processIdentifier: pid) else {
+            diagnosticLog.warning("ActionDispatcher", "退出应用中止: 未找到有效的目标进程 pid=\(pid.map(String.init) ?? "nil")")
+            return
+        }
+        let bundleID = app.bundleIdentifier
+        if app.activationPolicy != .regular {
+            diagnosticLog.warning("ActionDispatcher", "退出应用已拦截: 非普通前台应用 policy=\(app.activationPolicy.rawValue) app=\(bundleID ?? "nil") pid=\(pid)")
+            return
+        }
+        if let selfBundleIdentifier, bundleID == selfBundleIdentifier {
+            diagnosticLog.warning("ActionDispatcher", "退出应用已拦截: 禁止退出 MotiTouch 自身 app=\(bundleID ?? "nil") pid=\(pid)")
+            return
+        }
+        if bundleID == "com.apple.finder" {
+            diagnosticLog.warning("ActionDispatcher", "退出应用已拦截: 禁止退出访达 (Finder) pid=\(pid)")
+            return
+        }
+
+        let accepted = app.terminate()
+        diagnosticLog.info("ActionDispatcher", "已请求优雅退出应用 app=\(bundleID ?? "nil") pid=\(pid) accepted=\(accepted ? 1 : 0)")
     }
 
     /// 优先通过 Accessibility API 切换前台聚焦窗口全屏（无快捷键冲突、不受菜单语言影响），

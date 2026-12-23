@@ -201,6 +201,20 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
 
         snapshotLock.withLock { $0 = result.snapshot }
 
+        if result.didEnterThreeFingerDragLock {
+            let dragMessage = "进入三指拖拽保护锁定，本周期屏蔽三指合并 [device=\(deviceID)]"
+            DiagnosticLogStore.shared.info("GestureEngine", dragMessage)
+            clickDecisionDebugHandler?(dragMessage)
+        }
+
+        if result.didEndTipTapCycle && actionDispatcher.isTipTapEnabledInCurrentContext() {
+            eventTapInterceptor?.notifyTipTapCycleEnded()
+        }
+
+        if result.didEndThreeFingerMergeCycle && actionDispatcher.isThreeFingerMergeEnabledInCurrentContext() {
+            eventTapInterceptor?.notifyThreeFingerMergeCycleEnded()
+        }
+
         if let triggered = result.triggeredGesture {
             routeGesture(triggered, deviceID: deviceID, timestamp: timestamp)
         }
@@ -356,8 +370,12 @@ public final class MultitouchDeviceManager: @unchecked Sendable {
 
     private func dispatchGesture(_ gesture: GestureKind) {
         if (gesture == .tipTapLeft || gesture == .tipTapRight),
-           actionDispatcher.resolvedAction(for: gesture).isActive {
+           actionDispatcher.isTipTapEnabledInCurrentContext() {
             eventTapInterceptor?.notifyTipTapTriggered()
+        }
+        if gesture == .threeFingerMerge,
+           actionDispatcher.isThreeFingerMergeEnabledInCurrentContext() {
+            eventTapInterceptor?.notifyThreeFingerMergeTriggered()
         }
         let notifyHandler = gestureEventHandler
         actionDispatcher.dispatchIfActive(gesture: gesture) { executedAction, isSimulated in

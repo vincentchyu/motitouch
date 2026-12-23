@@ -36,6 +36,12 @@ final class MultiDeviceGestureEngineTests: XCTestCase {
         )
         let step3 = engine.process(deviceID: deviceA, frame: mergeA)
         XCTAssertEqual(step3.triggeredGesture, .threeFingerMerge)
+        XCTAssertTrue(step3.snapshot.isThreeFingerMergeInteractionActive)
+
+        // 设备 A 全部抬指：透传 didEndThreeFingerMergeCycle
+        let releaseA = engine.process(deviceID: deviceA, frame: TouchFrame(timestamp: 1.12, points: []))
+        XCTAssertTrue(releaseA.didEndThreeFingerMergeCycle)
+        XCTAssertFalse(releaseA.snapshot.isThreeFingerMergeInteractionActive)
     }
 
     func testSecondaryDevicePalmDoesNotPollutePrimarySnapshotAndFallsBackOnRelease() {
@@ -156,5 +162,48 @@ final class MultiDeviceGestureEngineTests: XCTestCase {
             ]
         ))
         XCTAssertEqual(engine.process(deviceID: deviceB, frame: TouchFrame(timestamp: 5.53, points: [])).triggeredGesture, .fourFingerTap)
+    }
+
+    func testMultiDevicePropagatesThreeFingerDragLockOnceWithoutCrossDevicePolluting() {
+        let engine = MultiDeviceGestureEngine()
+
+        // 设备 A 三指平放
+        let start = engine.process(deviceID: deviceA, frame: TouchFrame(
+            timestamp: 6.00,
+            points: [
+                TouchPoint(id: 1, x: 0.25, y: 0.40, size: 1.0, phase: .touching),
+                TouchPoint(id: 2, x: 0.35, y: 0.46, size: 1.0, phase: .touching),
+                TouchPoint(id: 3, x: 0.45, y: 0.40, size: 1.0, phase: .touching)
+            ]
+        ))
+        XCTAssertFalse(start.didEnterThreeFingerDragLock)
+
+        // 中间穿插设备 B 空帧：不得影响设备 A 主快照与拖拽锁定判定
+        let emptyB = engine.process(deviceID: deviceB, frame: TouchFrame(timestamp: 6.02, points: []))
+        XCTAssertFalse(emptyB.didEnterThreeFingerDragLock)
+        XCTAssertEqual(emptyB.snapshot.activeCount, 3)
+
+        // 设备 A 首次进入三指拖拽锁定：透传 true
+        let lock = engine.process(deviceID: deviceA, frame: TouchFrame(
+            timestamp: 6.06,
+            points: [
+                TouchPoint(id: 1, x: 0.35, y: 0.50, size: 1.0, phase: .touching),
+                TouchPoint(id: 2, x: 0.45, y: 0.56, size: 1.0, phase: .touching),
+                TouchPoint(id: 3, x: 0.55, y: 0.50, size: 1.0, phase: .touching)
+            ]
+        ))
+        XCTAssertTrue(lock.didEnterThreeFingerDragLock)
+        XCTAssertFalse(lock.snapshot.isThreeFingerMergeInteractionActive)
+
+        // 持续拖拽帧不再重复上报
+        let keepDragging = engine.process(deviceID: deviceA, frame: TouchFrame(
+            timestamp: 6.12,
+            points: [
+                TouchPoint(id: 1, x: 0.50, y: 0.60, size: 1.0, phase: .touching),
+                TouchPoint(id: 2, x: 0.60, y: 0.66, size: 1.0, phase: .touching),
+                TouchPoint(id: 3, x: 0.70, y: 0.60, size: 1.0, phase: .touching)
+            ]
+        ))
+        XCTAssertFalse(keepDragging.didEnterThreeFingerDragLock)
     }
 }
